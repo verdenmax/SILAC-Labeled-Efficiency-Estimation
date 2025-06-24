@@ -9,6 +9,12 @@ def filter_label_light(df):
     return filtered_df
 
 
+# 将pfind-filtered 文件中的File_Name 转化为 scanid和 specfilename 的格式
+def pFind_Filtered_FileName_to_scanid_filename(fileName):
+    specfilename, scanid, *_c = fileName.split('.')
+    return specfilename, scanid
+
+
 # 将修饰字符串，根据modificationParser 中记录，转化为 Compostion 类
 def modification_to_compositon(modification, modificationParser):
     ans = mass.Composition(formula="")
