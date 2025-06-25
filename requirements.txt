@@ -1,3 +1,6 @@
 pandas
 pyteomics
 IsoSpecPy
+rich
+lxml
+matplotlib

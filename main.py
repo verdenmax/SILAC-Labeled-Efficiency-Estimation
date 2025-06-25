@@ -63,8 +63,10 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
         best_abundance = spec_match_util.match_isotopic_pattern(
             mz_array, intensity_array, base_isotopic, all_abundance_isotopic)
 
-        logging.info(best_abundance)
-        exit(0)
+        logging.info("C13重标丰度{}".format(best_abundance))
+
+        row["best_abundance"] = best_abundance
+        results.append(row)
 
     results_df = pd.DataFrame(results)
 
@@ -102,8 +104,13 @@ def main():
         'config', 'heavy_step', fallback=0.005)
 
     # 进行处理肽段
-    handle_peptide(pfind_filered_path, abundance_threshold,
-                   heavy_step, modificationParser, spec_cache)
+    results_df = handle_peptide(pfind_filered_path, abundance_threshold,
+                                heavy_step, modificationParser, spec_cache)
+
+    outfile = config['config']['outfile']
+    # 将结果写入文件
+    results_df.to_csv(outfile, sep=',', index=False)
+    print(f"结果已保存到 {outfile}")
 
 
 if __name__ == "__main__":
