@@ -8,6 +8,7 @@ from rich.logging import RichHandler
 import spec_util
 import modify_util
 import spec_cache_util
+import spec_match_util
 
 # 主要思路
 # 先过滤出所有的轻标肽段
@@ -56,6 +57,14 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
             heavy_step, modificationParser)
 
         # 根据上面获得的spec谱图和 all_abundance_isotopic 进行 谱图match
+        mz_array = spec['m/z array']
+        intensity_array = spec['intensity array']
+
+        best_abundance = spec_match_util.match_isotopic_pattern(
+            mz_array, intensity_array, base_isotopic, all_abundance_isotopic)
+
+        logging.info(best_abundance)
+        exit(0)
 
     results_df = pd.DataFrame(results)
 
