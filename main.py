@@ -39,10 +39,7 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
         logging.info("handle seq: {} charge: {} modify: {}".format(
             sequence, charge, modification))
 
-        # TEST: 为了搭配未完成的cache读取，这里先过滤肽段
-
-        if not filename.startswith("LUMOS2_20220701_XP_ZY_MC2_155_Mix_1_F1_R1"):
-            continue
+        # NOTE: 现在不需要过滤了
 
         spec_filename, ms2id = spec_util.pFind_Filtered_FileName_to_scanid_filename(
             filename)
@@ -65,6 +62,7 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
 
         logging.info("C13重标丰度{}".format(best_abundance))
 
+        # 记录最好的丰度
         row["best_abundance"] = best_abundance
         results.append(row)
 
@@ -91,9 +89,16 @@ def main():
     modification_path = config['config']['modification_path']
     modificationParser = modify_util.ModificationParser(modification_path)
 
-    # FIXME: 这里暂时只设置了一个文件，之后应该修改为多个文件
+    # NOTE:已经修改为多文件读取
+    # 解析出有多少个文件，并获取所有的spec文件路径
+    spec_num = config.getint('raw', 'file_num', fallback=1)
+    all_spec_path = []
+    for i in range(spec_num):
+        config_name = f"file_{i + 1}"
+        all_spec_path.append(config['raw'][config_name])
+
     # spec_cache 读取
-    spec_cache = spec_cache_util.SpectrumCache(config['raw']['file_1'])
+    spec_cache = spec_cache_util.SpectrumCache(all_spec_path)
 
     # 希望处理的文件路径
     pfind_filered_path = config['config']['pfind_filered_path']

@@ -12,16 +12,17 @@ import os
 # 内层的{} 是一个{id: spec} （对于ms1谱图需要）
 # {ms2id : ms1id} （将ms1id转化为ms2id）
 class SpectrumCache:
-    def __init__(self, mzml_file):
-        self.mzml_file = mzml_file
+    def __init__(self, all_spec_file):
+        self.all_spec_file = all_spec_file
         self.ms1scanid_to_spec = {}
         self.ms2id_to_ms1id = {}
 
         # FIXME: 这里只是一个文件设置，之后应该修改为多个文件
 
-        file_stem = self._get_filename_stem(mzml_file)
-        self.ms1scanid_to_spec[file_stem], self.ms2id_to_ms1id[file_stem] = self._load_all_spectra(
-        )
+        for mzml_file in all_spec_file:
+            file_stem = self._get_filename_stem(mzml_file)
+            self.ms1scanid_to_spec[file_stem], self.ms2id_to_ms1id[file_stem] = self._load_all_spectra(mzml_file
+                                                                                                       )
 
     def _get_filename_stem(self, filepath):
         filename = os.path.basename(filepath)
@@ -39,14 +40,14 @@ class SpectrumCache:
         else:
             raise ValueError(f"无法从 scan_id 提取扫描号: {scan_id_str}")
 
-    def _load_all_spectra(self):
-        logging.info("加载谱图文件 {}".format(self.mzml_file))
+    def _load_all_spectra(self, mzml_file):
+        logging.info("加载谱图文件 {}".format(mzml_file))
 
         totms1scanid_to_spec = {}
         totms2id_to_ms1id = {}
 
         # 打开当前文件
-        with mzml.PreIndexedMzML(self.mzml_file) as reader:
+        with mzml.PreIndexedMzML(mzml_file) as reader:
             # 遍历所有的spec
             for spec in reader:
 
