@@ -142,7 +142,7 @@ def calc_isotopic_mz_ref(composition, mass_data, abundance_threshold, charge):
 # 会返回不同丰度对应的同位素峰簇
 def calc_peptide_isotopic_mass(sequence, modification,
                                charge, abundance_threshold,
-                               heavy_step, modificationParser):
+                               heavy_step, modification_composition):
     """
         计算出一个序列的所有同位素质量
         按照给定的同位素分布
@@ -150,9 +150,8 @@ def calc_peptide_isotopic_mass(sequence, modification,
     # 先根据序列，获得组成成分
     composition = mass.Composition(sequence)
 
-    # 将修饰转化为composition
-    composition += modification_to_compositon(modification, modificationParser)
-
+    # composition 添加 修饰的组成成分
+    composition += modification_composition
     # 每个于元素的同位素分布字典
     mass_data = copy.deepcopy(mass.nist_mass)
 
@@ -166,7 +165,7 @@ def calc_peptide_isotopic_mass(sequence, modification,
 
     base_isotopic = calc_isotopic_mz(
         composition, normal_carbon_probs, abundance_threshold, charge)
-    logging.info(base_isotopic)
+    # logging.info(base_isotopic)
 
     # 记录这个C13_abundance对应的所有同位素峰
     result = {}

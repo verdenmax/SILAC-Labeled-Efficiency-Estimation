@@ -8,6 +8,9 @@ from rich.progress import Progress
 import logging
 from rich.logging import RichHandler
 
+from concurrent.futures import ProcessPoolExecutor, as_completed
+import multiprocessing
+
 import spec_util
 import modify_util
 import spec_cache_util
@@ -19,6 +22,31 @@ import spec_match_util
 # 然后枚举C原子重标的比例，生成多组同位素峰簇
 # 然后在MS1比较，那个峰簇匹配更好
 # 这样就生成了所有的轻标和对应的重标信息了
+
+
+# NOTE: 多进程，处理这一行的数据
+def multiprocess_row(row, mz_array, intensity_array,
+                     abundance_threshold,
+                     heavy_step, modification_composition):
+    sequence = row['Sequence']
+    charge = row['Charge']
+    modification = row['Modification']
+
+    # 进行处理，获得丰度对应的同位素峰簇
+    base_isotopic, all_abundance_isotopic = spec_util.calc_peptide_isotopic_mass(
+        sequence, modification, charge, abundance_threshold,
+        heavy_step, modification_composition)
+
+    # 进行谱图匹配
+    best_abundance = spec_match_util.match_isotopic_pattern(
+        mz_array, intensity_array, base_isotopic, all_abundance_isotopic)
+
+    # logging.info("C13重标丰度{}".format(best_abundance))
+
+    # 记录最好的丰度
+    row["best_abundance"] = best_abundance
+
+    return row
 
 
 def handle_peptide(pfind_filered_path, abundance_threshold,
@@ -50,9 +78,17 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
     check_point_save_every = 300
     check_point_count = 0
 
+    # NOTE: 这里开始，进行多进程优化
+    # 考虑清楚一些事情
+    # 从specache之后的进行计算加入多进程
+    # 结果返回 row,row_id
+
     # 使用 rich 进度条
     with Progress() as progress:
-        task = progress.add_task("[cyan]Processing...", total=len(df))
+        rich_task_progress = progress.add_task(
+            "[cyan]Processing...", total=len(df))
+
+        multiprocess_tasks = []
 
         # 遍历每一行数据，提取序列、母离子质量和修饰，进行计算
         for _, row in df.iterrows():
@@ -69,8 +105,9 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
             if row_id in processed_ids:
                 continue
 
-            logging.info("handle seq: {} charge: {} modify: {}".format(
-                sequence, charge, modification))
+            # 输出seq信息，用于调试
+            # logging.info("handle seq: {} charge: {} modify: {}".format(
+            #     sequence, charge, modification))
 
             # 从文件名中获得谱图号和谱图文件名
             spec_filename, ms2id = spec_util.pFind_Filtered_FileName_to_scanid_filename(
@@ -80,32 +117,38 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
             ms1_id, spec = spec_cache.get_ms1spectrum_by_ms2scan_id(
                 ms2id, spec_filename)
 
-            # 进行处理，获得丰度对应的同位素峰簇
-            base_isotopic, all_abundance_isotopic = spec_util.calc_peptide_isotopic_mass(
-                sequence, modification, charge, abundance_threshold,
-                heavy_step, modificationParser)
+            # 计算出修饰的成分
+            modification_composition = spec_util.modification_to_compositon(
+                modification, modificationParser)
 
             # 根据上面获得的spec谱图和 all_abundance_isotopic 进行 谱图match
             mz_array = spec['m/z array']
             intensity_array = spec['intensity array']
 
-            best_abundance = spec_match_util.match_isotopic_pattern(
-                mz_array, intensity_array, base_isotopic, all_abundance_isotopic)
+            # 记录在task数组中
+            multiprocess_tasks.append((row, mz_array, intensity_array,
+                                      abundance_threshold,
+                                       heavy_step, modification_composition))
 
-            logging.info("C13重标丰度{}".format(best_abundance))
+        # 进行多进程
+        with ProcessPoolExecutor(max_workers=multiprocessing.cpu_count()) as executor:
+            futures = [executor.submit(multiprocess_row, *task)
+                       for task in multiprocess_tasks]
 
-            # 记录最好的丰度
-            row["best_abundance"] = best_abundance
+            # 循环future 获得每个运算得到的结果
+            for future in as_completed(futures):
+                row = future.result()
 
-            processed_rows.append(row)
-            processed_ids.add(row_id)
-            check_point_count += 1
+                # NOTE:在future的循环中
+                processed_rows.append(row)
+                check_point_count += 1
 
-            progress.update(task, advance=1)
-
-            if check_point_count % check_point_save_every == 0:
-                with open(check_point_file, 'wb') as f:
-                    pickle.dump(processed_rows, f)
+                # 当循环到一定次数，写入数据
+                if check_point_count % check_point_save_every == 0:
+                    progress.update(rich_task_progress,
+                                    advance=check_point_save_every)
+                    with open(check_point_file, 'wb') as f:
+                        pickle.dump(processed_rows, f)
 
     results_df = pd.DataFrame(processed_rows)
 

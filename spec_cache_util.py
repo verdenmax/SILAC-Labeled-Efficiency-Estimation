@@ -17,7 +17,8 @@ class SpectrumCache:
         self.ms1scanid_to_spec = {}
         self.ms2id_to_ms1id = {}
 
-        # FIXME: 这里只是一个文件设置，之后应该修改为多个文件
+        # NOTE: 已经修改成多文件
+        # NOTE: 经过测试，多线程没用
 
         for mzml_file in all_spec_file:
             file_stem = self._get_filename_stem(mzml_file)

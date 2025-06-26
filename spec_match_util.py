@@ -109,7 +109,7 @@ def match_isotopic_pattern(mz_array, intensity_array, base_isotopic,
     # 计算基线同位素的总强度(用于绝对强度比较)
     base_total_intensity = np.sum(base_intensity)
 
-    logging.info("base:{}".format(theo_norm))
+    # logging.info("base:{}".format(theo_norm))
     for c13_abundance, theo_mz_array in all_abundance_isotopic.items():
         # 提取实验峰
         exp_intensity = extract_experimental_peaks(
