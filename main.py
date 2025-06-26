@@ -1,6 +1,9 @@
 import argparse
 import configparser
 import pandas as pd
+import pickle
+import os
+from rich.progress import Progress
 
 import logging
 from rich.logging import RichHandler
@@ -19,7 +22,9 @@ import spec_match_util
 
 
 def handle_peptide(pfind_filered_path, abundance_threshold,
-                   heavy_step, modificationParser, spec_cache):
+                   heavy_step, modificationParser,
+                   spec_cache, check_point_file):
+
     logging.info("处理 {} 文件".format(pfind_filered_path))
     # 读取文件
     df = pd.read_csv(pfind_filered_path, sep='\t')
@@ -27,46 +32,82 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
     # 筛选出轻标的行
     df = spec_util.filter_label_light(df)
 
-    results = []
+    # 处理checkPoint
+    if os.path.exists(check_point_file):
+        with open(check_point_file, 'rb') as f:
+            # 是一个列表，每个元素是一个 dict（或 pd.Series.to_dict()）
+            processed_rows = pickle.load(f)
+    else:
+        processed_rows = []
 
-    # 遍历每一行数据，提取序列、母离子质量和修饰，进行计算
-    for _, row in df.iterrows():
-        filename = row['File_Name']
-        sequence = row['Sequence']
-        charge = row['Charge']
-        modification = row['Modification']
+    # 生成已处理的ID集合用于快速判断是否重复
+    processed_ids = set(
+        (row['File_Name'], row['Sequence'], row['Charge'], row['Modification'])
+        for row in processed_rows
+    )
 
-        logging.info("handle seq: {} charge: {} modify: {}".format(
-            sequence, charge, modification))
+    # 设置每多少个结点保存一次
+    check_point_save_every = 300
+    check_point_count = 0
 
-        # NOTE: 现在不需要过滤了
+    # 使用 rich 进度条
+    with Progress() as progress:
+        task = progress.add_task("[cyan]Processing...", total=len(df))
 
-        spec_filename, ms2id = spec_util.pFind_Filtered_FileName_to_scanid_filename(
-            filename)
+        # 遍历每一行数据，提取序列、母离子质量和修饰，进行计算
+        for _, row in df.iterrows():
+            filename = row['File_Name']
+            sequence = row['Sequence']
+            charge = row['Charge']
+            modification = row['Modification']
 
-        # 获得这个对应的ms1谱图
-        ms1_id, spec = spec_cache.get_ms1spectrum_by_ms2scan_id(
-            ms2id, spec_filename)
+            # 计算出当前row对应的唯一id，如果出现过就不进行处理
+            row_id = (row['File_Name'], row['Sequence'],
+                      row['Charge'], row['Modification'])
 
-        # 进行处理，获得丰度对应的同位素峰簇
-        base_isotopic, all_abundance_isotopic = spec_util.calc_peptide_isotopic_mass(
-            sequence, modification, charge, abundance_threshold,
-            heavy_step, modificationParser)
+            # 跳过处理，之前处理过
+            if row_id in processed_ids:
+                continue
 
-        # 根据上面获得的spec谱图和 all_abundance_isotopic 进行 谱图match
-        mz_array = spec['m/z array']
-        intensity_array = spec['intensity array']
+            logging.info("handle seq: {} charge: {} modify: {}".format(
+                sequence, charge, modification))
 
-        best_abundance = spec_match_util.match_isotopic_pattern(
-            mz_array, intensity_array, base_isotopic, all_abundance_isotopic)
+            # 从文件名中获得谱图号和谱图文件名
+            spec_filename, ms2id = spec_util.pFind_Filtered_FileName_to_scanid_filename(
+                filename)
 
-        logging.info("C13重标丰度{}".format(best_abundance))
+            # 获得这个对应的ms1谱图
+            ms1_id, spec = spec_cache.get_ms1spectrum_by_ms2scan_id(
+                ms2id, spec_filename)
 
-        # 记录最好的丰度
-        row["best_abundance"] = best_abundance
-        results.append(row)
+            # 进行处理，获得丰度对应的同位素峰簇
+            base_isotopic, all_abundance_isotopic = spec_util.calc_peptide_isotopic_mass(
+                sequence, modification, charge, abundance_threshold,
+                heavy_step, modificationParser)
 
-    results_df = pd.DataFrame(results)
+            # 根据上面获得的spec谱图和 all_abundance_isotopic 进行 谱图match
+            mz_array = spec['m/z array']
+            intensity_array = spec['intensity array']
+
+            best_abundance = spec_match_util.match_isotopic_pattern(
+                mz_array, intensity_array, base_isotopic, all_abundance_isotopic)
+
+            logging.info("C13重标丰度{}".format(best_abundance))
+
+            # 记录最好的丰度
+            row["best_abundance"] = best_abundance
+
+            processed_rows.append(row)
+            processed_ids.add(row_id)
+            check_point_count += 1
+
+            progress.update(task, advance=1)
+
+            if check_point_count % check_point_save_every == 0:
+                with open(check_point_file, 'wb') as f:
+                    pickle.dump(processed_rows, f)
+
+    results_df = pd.DataFrame(processed_rows)
 
     return results_df
 
@@ -108,9 +149,13 @@ def main():
     heavy_step = config.getfloat(
         'config', 'heavy_step', fallback=0.005)
 
+    # 持久化数据，保存中间结果
+    check_point_file = config['config']['check_point_file']
+
     # 进行处理肽段
     results_df = handle_peptide(pfind_filered_path, abundance_threshold,
-                                heavy_step, modificationParser, spec_cache)
+                                heavy_step, modificationParser,
+                                spec_cache, check_point_file)
 
     outfile = config['config']['outfile']
     # 将结果写入文件
