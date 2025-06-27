@@ -86,13 +86,11 @@ def merge_close_mz(mz_abundance_pairs, threshold=0.01):
     # 添加最后一个峰
     merged.append((current_mz, current_abundance))
 
-    # 2. 按丰度降序排序并取前top_n个
+    # 2. 按丰度降序排序
     merged.sort(key=lambda x: -x[1])  # 按丰度降序排序
-    top_peaks = merged
 
-    result = [mz for mz, _ in top_peaks]
-
-    return result
+    # NOTE: 这里修改为了返回 (mz, abundance)
+    return merged
 
 
 # 计算出同位素分布质荷比
@@ -163,8 +161,7 @@ def calc_peptide_isotopic_mass(sequence, modification,
     normal_carbon_probs = PeriodicTbl.symbol_to_probs["C"]
     normal_carbon_probs = (c12_abundance, c13_abundance)
 
-    base_isotopic = calc_isotopic_mz(
-        composition, normal_carbon_probs, abundance_threshold, charge)
+    # NOTE: 不需要计算base了
     # logging.info(base_isotopic)
 
     # 记录这个C13_abundance对应的所有同位素峰
@@ -189,7 +186,7 @@ def calc_peptide_isotopic_mass(sequence, modification,
         result[c13_abundance] = calc_isotopic_mz(
             composition, normal_carbon_probs, abundance_threshold, charge)
 
-    return base_isotopic, result
+    return result
 
 
 carbon_counts = {

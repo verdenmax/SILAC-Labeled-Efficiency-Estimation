@@ -1,6 +1,8 @@
 import numpy as np
 import logging
 import matplotlib.pyplot as plt
+from scipy.spatial.distance import cosine
+from sklearn.preprocessing import normalize
 
 
 def fix_length(arr, target_length):
@@ -14,47 +16,32 @@ def fix_length(arr, target_length):
         return arr  # 已经是目标长度
 
 
-def extract_experimental_peaks(mz_array, intensity_array, theo_mz,
-                               tol_ppm=20, target_len=5):
+def extract_experimental_peaks(mz_array, intensity_array, theo_array,
+                               tol_ppm=20):
     """
     从实验mz_array和intensity_array中提取与理论m/z相匹配的实验强度
     """
     extracted_intensities = []
-    for mz in theo_mz:
+    matched_peaks = 0
+
+    for mz, abundance in theo_array:
         delta = mz * tol_ppm * 1e-6
         idx = np.where(np.abs(mz_array - mz) <= delta)[0]
         if len(idx) > 0:
-            # best_idx = idx[np.argmax(intensity_array[idx])]
-            #
-            # extracted_intensities.append(
-            #     (mz_array[best_idx], np.sum(intensity_array[idx])))
-            extracted_intensities.append(np.sum(intensity_array[idx]))
+            best_idx = idx[np.argmax(intensity_array[idx])]
+            extracted_intensities.append(intensity_array[best_idx])
+
+            if intensity_array[best_idx] > 0:
+                matched_peaks += 1
         else:
             extracted_intensities.append(0.0)
 
-    extracted_intensities = fix_length(extracted_intensities, target_len)
-    return np.array(extracted_intensities)
-
-
-def normalize(array):
-    """
-    简单的强度归一化
-    """
-    total = np.sum(array)
-    if total == 0:
-        return array
-    return array / total
+    return np.array(extracted_intensities), matched_peaks
 
 
 def cosine_similarity(a, b):
-    """
-    计算余弦相似度
-    """
-    a = a.flatten()  # 或 a = a.reshape(-1,)
-    b = b.flatten()
-    if np.linalg.norm(a) == 0 or np.linalg.norm(b) == 0:
-        return 0.0
-    return np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b))
+    """计算余弦相似度 (1 - 余弦距离)"""
+    return 1 - cosine(a, b)
 
 
 def plot_matched_spectrum(mz_array, intensity_array, matches,
@@ -91,50 +78,82 @@ def plot_matched_spectrum(mz_array, intensity_array, matches,
     plt.show()
 
 
-def match_isotopic_pattern(mz_array, intensity_array, base_isotopic,
+def match_isotopic_pattern(mz_array, intensity_array,
                            all_abundance_isotopic, tol_ppm=20, shape_weight=0.5):
     """
     主函数：对所有的理论同位素分布做匹配，返回最佳匹配结果
     """
-    results = {}
 
-    target_len = len(base_isotopic)
-    base_intensity = extract_experimental_peaks(
-        mz_array, intensity_array, base_isotopic,
-        tol_ppm=tol_ppm, target_len=target_len)
+    best_c13 = None
+    best_score = -np.inf
+
+    # 计算整个谱图的总强度作为参考
+    total_spectrum_intensity = np.sum(intensity_array)
+    # NOTE: 不需要记录base
 
     # plot_matched_spectrum(mz_array, intensity_array, base_intensity)
-    theo_norm = normalize(base_intensity)
-
-    # 计算基线同位素的总强度(用于绝对强度比较)
-    base_total_intensity = np.sum(base_intensity)
-
-    # logging.info("base:{}".format(theo_norm))
-    for c13_abundance, theo_mz_array in all_abundance_isotopic.items():
+    for c13_abundance, theo_array in all_abundance_isotopic.items():
         # 提取实验峰
-        exp_intensity = extract_experimental_peaks(
-            mz_array, intensity_array, theo_mz_array,
-            tol_ppm=tol_ppm, target_len=target_len)
-
-        # 计算形状相似性(使用归一化后的向量)
-        exp_norm = normalize(exp_intensity)
-        shape_score = cosine_similarity(exp_norm, theo_norm)
+        exp_intensity, matched_peaks = extract_experimental_peaks(
+            mz_array, intensity_array, theo_array,
+            tol_ppm=tol_ppm)
 
         # 计算绝对强度相似性(比较总强度)
         exp_total_intensity = np.sum(exp_intensity)
 
-        if exp_total_intensity > 0:
-            # 使用对数比例来比较强度，避免线性比例的不对称性
-            intensity_score = 10 * np.log1p(
-                exp_total_intensity)
+        # 如果没有任何匹配峰，跳过
+        if exp_total_intensity <= 0 or matched_peaks == 0:
+            continue
+
+        # 计算形状相似性(使用归一化后的向量)
+        exp_norm = normalize(exp_intensity)
+
+        # 理论的丰度
+        theo_abundance = [abundance for mz, abundance in theo_array]
+
+        # 计算形状相似性（使用归一化后的向量）
+        # 只考虑有匹配峰的位置
+        valid_mask = exp_intensity > 0
+        if np.any(valid_mask):
+            exp_valid = exp_intensity[valid_mask]
+            theo_valid = theo_abundance[valid_mask]
+
+            # 归一化
+            exp_norm = normalize(exp_valid.reshape(1, -1), norm='l2')[0]
+            theo_norm = normalize(theo_valid.reshape(1, -1), norm='l2')[0]
+
+            shape_score = cosine_similarity(exp_norm, theo_norm)
         else:
-            intensity_score = 0.0
+            shape_score = 0
 
-        # 组合两个分数
-        combined_score = shape_weight * shape_score + \
-            (1 - shape_weight) * intensity_score
-        results[c13_abundance] = combined_score
+        # 计算强度分数 - 使用对数变换防止大值主导
+        # 添加1避免log(0)问题
+        intensity_score = np.log1p(exp_total_intensity)
 
-    # 找出最佳匹配
-    best_c13_abundance = max(results, key=results.get)
-    return best_c13_abundance
+        # 计算匹配峰比例分数
+        peak_ratio = matched_peaks / len(theo_array)
+
+        logging.info(
+            "打分: shape_score: {} intensity_score: {} peak_ratio: {}".format(
+                shape_score, intensity_score, peak_ratio))
+
+        # 计算相对强度分数（匹配峰总强度占整个谱图的比例）
+        relative_intensity = exp_total_intensity / total_spectrum_intensity
+
+        # 综合打分：形状相似性（40%权重） + 强度分数（40%权重） + 匹配峰比例（20%权重）
+        total_score = (0.4 * shape_score +
+                       0.4 * intensity_score +
+                       0.2 * peak_ratio)
+
+        # 添加相对强度作为额外考量（不直接计入总分）
+        if relative_intensity > 0.1:  # 如果匹配峰强度足够显著
+            total_score *= 1.2
+        elif relative_intensity < 0.01:  # 如果匹配峰强度很弱
+            total_score *= 0.8
+
+        # 更新最佳匹配
+        if total_score > best_score:
+            best_score = total_score
+            best_c13 = c13_abundance
+
+    return best_c13

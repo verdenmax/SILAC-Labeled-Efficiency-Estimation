@@ -33,13 +33,13 @@ def multiprocess_row(row, mz_array, intensity_array,
     modification = row['Modification']
 
     # 进行处理，获得丰度对应的同位素峰簇
-    base_isotopic, all_abundance_isotopic = spec_util.calc_peptide_isotopic_mass(
+    all_abundance_isotopic = spec_util.calc_peptide_isotopic_mass(
         sequence, modification, charge, abundance_threshold,
         heavy_step, modification_composition)
 
     # 进行谱图匹配
     best_abundance = spec_match_util.match_isotopic_pattern(
-        mz_array, intensity_array, base_isotopic, all_abundance_isotopic)
+        mz_array, intensity_array, all_abundance_isotopic)
 
     # logging.info("C13重标丰度{}".format(best_abundance))
 
