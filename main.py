@@ -70,12 +70,11 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
 
     # 生成已处理的ID集合用于快速判断是否重复
     processed_ids = set(
-        (row['File_Name'], row['Sequence'], row['Charge'], row['Modification'])
-        for row in processed_rows
+        row['File_Name'] for row in processed_rows
     )
 
     # 设置每多少个结点保存一次
-    check_point_save_every = 300
+    check_point_save_every = 5000
     check_point_count = 0
 
     # NOTE: 这里开始，进行多进程优化
@@ -88,21 +87,22 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
         rich_task_progress = progress.add_task(
             "[cyan]Processing...", total=len(df))
 
+        logging.info("所有任务: {} ,加载的任务 {}".format(len(df), len(processed_ids)))
+
         multiprocess_tasks = []
 
         # 遍历每一行数据，提取序列、母离子质量和修饰，进行计算
         for _, row in df.iterrows():
             filename = row['File_Name']
-            sequence = row['Sequence']
-            charge = row['Charge']
             modification = row['Modification']
 
             # 计算出当前row对应的唯一id，如果出现过就不进行处理
-            row_id = (row['File_Name'], row['Sequence'],
-                      row['Charge'], row['Modification'])
+            row_id = row['File_Name']
 
             # 跳过处理，之前处理过
             if row_id in processed_ids:
+                progress.update(rich_task_progress,
+                                advance=1)
                 continue
 
             # 输出seq信息，用于调试
@@ -130,6 +130,8 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
                                       abundance_threshold,
                                        heavy_step, modification_composition))
 
+        logging.info("剩余任务数: {}".format(len(multiprocess_tasks)))
+
         # 进行多进程
         with ProcessPoolExecutor(max_workers=multiprocessing.cpu_count()) as executor:
             futures = [executor.submit(multiprocess_row, *task)
@@ -149,6 +151,10 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
                                     advance=check_point_save_every)
                     with open(check_point_file, 'wb') as f:
                         pickle.dump(processed_rows, f)
+
+        # 最后一次，更新剩余的
+        progress.update(rich_task_progress,
+                        advance=check_point_count % check_point_save_every)
 
     results_df = pd.DataFrame(processed_rows)
 
