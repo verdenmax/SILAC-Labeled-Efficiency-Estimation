@@ -1,8 +1,6 @@
 import numpy as np
 import logging
 import matplotlib.pyplot as plt
-from scipy.spatial.distance import cosine
-from sklearn.preprocessing import normalize
 
 
 def fix_length(arr, target_length):
@@ -40,8 +38,34 @@ def extract_experimental_peaks(mz_array, intensity_array, theo_array,
 
 
 def cosine_similarity(a, b):
-    """计算余弦相似度 (1 - 余弦距离)"""
-    return 1 - cosine(a, b)
+    dot_product = np.sum(a * b)
+    norm_a = np.sqrt(np.sum(a**2))
+    norm_b = np.sqrt(np.sum(b**2))
+
+    if norm_a == 0 or norm_b == 0:
+        return 0.0
+
+    return dot_product / (norm_a * norm_b)
+
+
+def i2_normalize(intensity_array):
+    # 检查输入是否为非空数组
+    if len(intensity_array) == 0:
+        raise ValueError("输入强度数组不能为空！")
+
+    # 计算平方强度
+    squared_intensity = intensity_array ** 2
+
+    # 计算总平方强度（分母）
+    total_squared = np.sum(squared_intensity)
+
+    # 避免除以零（如果所有强度为零，则返回均匀分布）
+    if total_squared == 0:
+        return np.ones_like(intensity_array) / len(intensity_array)
+
+    # 归一化
+    normalized = squared_intensity / total_squared
+    return normalized
 
 
 def plot_matched_spectrum(mz_array, intensity_array, matches,
@@ -105,26 +129,15 @@ def match_isotopic_pattern(mz_array, intensity_array,
         if exp_total_intensity <= 0 or matched_peaks == 0:
             continue
 
-        # 计算形状相似性(使用归一化后的向量)
-        exp_norm = normalize(exp_intensity)
-
         # 理论的丰度
-        theo_abundance = [abundance for mz, abundance in theo_array]
+        theo_abundance = np.array([abundance for mz, abundance in theo_array])
 
         # 计算形状相似性（使用归一化后的向量）
         # 只考虑有匹配峰的位置
-        valid_mask = exp_intensity > 0
-        if np.any(valid_mask):
-            exp_valid = exp_intensity[valid_mask]
-            theo_valid = theo_abundance[valid_mask]
+        exp_norm = i2_normalize(exp_intensity)
+        theo_norm = i2_normalize(theo_abundance)
 
-            # 归一化
-            exp_norm = normalize(exp_valid.reshape(1, -1), norm='l2')[0]
-            theo_norm = normalize(theo_valid.reshape(1, -1), norm='l2')[0]
-
-            shape_score = cosine_similarity(exp_norm, theo_norm)
-        else:
-            shape_score = 0
+        shape_score = cosine_similarity(exp_norm, theo_norm)
 
         # 计算强度分数 - 使用对数变换防止大值主导
         # 添加1避免log(0)问题
@@ -133,9 +146,9 @@ def match_isotopic_pattern(mz_array, intensity_array,
         # 计算匹配峰比例分数
         peak_ratio = matched_peaks / len(theo_array)
 
-        logging.info(
-            "打分: shape_score: {} intensity_score: {} peak_ratio: {}".format(
-                shape_score, intensity_score, peak_ratio))
+        # logging.info(
+        #     "打分: shape_score: {} intensity_score: {} peak_ratio: {}".format(
+        #         shape_score, intensity_score, peak_ratio))
 
         # 计算相对强度分数（匹配峰总强度占整个谱图的比例）
         relative_intensity = exp_total_intensity / total_spectrum_intensity
