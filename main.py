@@ -4,6 +4,7 @@ import pandas as pd
 import pickle
 import os
 from rich.progress import Progress
+from pyteomics import mass
 
 import logging
 from rich.logging import RichHandler
@@ -27,7 +28,9 @@ import spec_match_util
 # NOTE: 多进程，处理这一行的数据
 def multiprocess_row(row, mz_array, intensity_array,
                      abundance_threshold,
-                     heavy_step, modification_composition):
+                     heavy_step, modification_composition,
+                     near_spec
+                     ):
     sequence = row['Sequence']
     charge = row['Charge']
     modification = row['Modification']
@@ -52,13 +55,16 @@ def multiprocess_row(row, mz_array, intensity_array,
     # TODO: 先说一个思想,就是对于当前这个肽段,找到保留时间接近的谱图
     # 然后进行子离子匹配
     # 对子离子进行打分，找到打分最好的一个
+    # 对 near_spec 进行匹配
 
     return row
 
 
 def handle_peptide(pfind_filered_path, abundance_threshold,
                    heavy_step, modificationParser,
-                   spec_cache, check_point_file):
+                   spec_cache, check_point_file,
+                   retent_time_rol, mass_rol
+                   ):
 
     logging.info("处理 {} 文件".format(pfind_filered_path))
     # 读取文件
@@ -101,7 +107,13 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
         # 遍历每一行数据，提取序列、母离子质量和修饰，进行计算
         for _, row in df.iterrows():
             filename = row['File_Name']
+            sequence = row['Sequence']
             modification = row['Modification']
+            charge = row['Charge']
+
+            # NOTE: 由于本地没有存储全部文件，所以在本地运行是需要加上过滤条件
+            # if not filename.startswith("LUMOS2_20220701_XP_ZY_MC2_155_Mix_1_F1_R1"):
+            #     continue
 
             # 计算出当前row对应的唯一id，如果出现过就不进行处理
             row_id = row['File_Name']
@@ -132,10 +144,24 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
             mz_array = spec['m/z array']
             intensity_array = spec['intensity array']
 
+            # 获得全部成分
+            all_composition = mass.Composition(
+                sequence) + modification_composition
+
+            _, c_increase = spec_util.composition_to_formula(all_composition)
+
+            # 获得相邻的扫描
+            _, near_spec = spec_cache.get_spectra_near_scan_id(scan_id=int(ms2id),
+                                                               file_name=spec_filename,
+                                                               c_increase=c_increase/charge,
+                                                               mz_rol=mass_rol,
+                                                               window=retent_time_rol)
             # 记录在task数组中
             multiprocess_tasks.append((row, mz_array, intensity_array,
                                       abundance_threshold,
-                                       heavy_step, modification_composition))
+                                       heavy_step, modification_composition,
+                                       near_spec
+                                       ))
 
         logging.info("剩余任务数: {}".format(len(multiprocess_tasks)))
 
@@ -208,10 +234,18 @@ def main():
     # 持久化数据，保存中间结果
     check_point_file = config['config']['check_point_file']
 
+    # 寻找重标肽段时允许质量相差多少
+    mass_rol = config.getfloat('config', 'mass_rol', fallback=20)
+    # 寻找重标肽段时允许保留时间相差多少
+    retent_time_rol = config.getfloat(
+        'config', 'retent_time_rol', fallback=0.2)
+
     # 进行处理肽段
     results_df = handle_peptide(pfind_filered_path, abundance_threshold,
                                 heavy_step, modificationParser,
-                                spec_cache, check_point_file)
+                                spec_cache, check_point_file,
+                                retent_time_rol, mass_rol
+                                )
 
     outfile = config['config']['outfile']
     # 将结果写入文件

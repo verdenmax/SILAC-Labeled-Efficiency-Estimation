@@ -16,14 +16,20 @@ class SpectrumCache:
         self.all_spec_file = all_spec_file
         self.ms1scanid_to_spec = {}
         self.ms2id_to_ms1id = {}
+        self.ms2scanid_to_spec = {}
 
         # NOTE: 已经修改成多文件
         # NOTE: 经过测试，多线程没用
 
         for mzml_file in all_spec_file:
             file_stem = self._get_filename_stem(mzml_file)
-            self.ms1scanid_to_spec[file_stem], self.ms2id_to_ms1id[file_stem] = self._load_all_spectra(mzml_file
-                                                                                                       )
+
+            # 接受解析的结果
+            (
+                self.ms1scanid_to_spec[file_stem],
+                self.ms2id_to_ms1id[file_stem],
+                self.ms2scanid_to_spec[file_stem]
+            ) = self._load_all_spectra(mzml_file)
 
     def _get_filename_stem(self, filepath):
         filename = os.path.basename(filepath)
@@ -46,6 +52,7 @@ class SpectrumCache:
 
         totms1scanid_to_spec = {}
         totms2id_to_ms1id = {}
+        totms2scanid_to_spec = {}
 
         # 打开当前文件
         with mzml.PreIndexedMzML(mzml_file) as reader:
@@ -63,6 +70,9 @@ class SpectrumCache:
                     scan_id = self._extract_scan_number(spec['id'])
                     precursor = spec['precursorList']['precursor'][0]
 
+                    # 记录当前id对应谱图
+                    totms2scanid_to_spec[scan_id] = spec
+
                     # 对应的ref 的ms1的 scanid
                     ms1_id = self._extract_scan_number(
                         precursor.get('spectrumRef', None))
@@ -70,10 +80,82 @@ class SpectrumCache:
                     # 组件映射关系
                     totms2id_to_ms1id[scan_id] = ms1_id
 
-        return totms1scanid_to_spec, totms2id_to_ms1id
+        return totms1scanid_to_spec, totms2id_to_ms1id, totms2scanid_to_spec
+
+    def get_ms2_spec(self, scan_id, file_name):
+        # 根据扫描号，获得谱图信息
+        return self.ms2scanid_to_spec.get(file_name, {}).get(int(scan_id))
 
     def get_ms1spectrum_by_ms2scan_id(self, scan_id, file_name):
         # 先获得ms1_id，然后获得spec
         # NOTE: 注意，从{}中查询时，id需要是int
         ms1_id = self.ms2id_to_ms1id.get(file_name, {}).get(int(scan_id), 1)
         return ms1_id, self.ms1scanid_to_spec.get(file_name, {}).get(int(ms1_id))
+
+    def get_spectra_near_scan_id(self, scan_id, file_name, c_increase, mz_rol=20, window=0.2):
+        """
+        返回扫描号 scan_id 时间前后 window 分钟内的所有谱图列表
+        """
+        # 先获取目标谱图
+        target_spec = self.get_ms2_spec(scan_id, file_name)
+        if target_spec is None:
+            raise ValueError(f"找不到扫描号 {scan_id}")
+
+        target_time = target_spec['scanList']['scan'][0].get('scan start time')
+        target_mz = (target_spec['precursorList']['precursor'][0]
+                     ['selectedIonList']['selectedIon'][0].get(
+                         'selected ion m/z')
+                     )
+
+        # 计算出最小的mz和最大的mz，进行过滤
+        min_mz = target_mz - mz_rol
+        max_mz = target_mz + c_increase + mz_rol
+
+        if target_time is None:
+            raise ValueError(f"扫描号 {scan_id} 无扫描时间信息")
+
+        # 找出所有时间在 target_time ± window 的谱图
+        result = []
+
+        # 向前查找
+        for sid in range(scan_id - 1, 0, -1):
+            tot_spec = self.get_ms2_spec(sid, file_name)
+
+            if tot_spec is None:
+                continue
+
+            tot_time = tot_spec['scanList']['scan'][0].get('scan start time')
+
+            tot_mz = (tot_spec['precursorList']['precursor'][0]
+                      ['selectedIonList']['selectedIon'][0].get(
+                'selected ion m/z')
+            )
+
+            if abs(tot_time - target_time) <= window:
+                if tot_mz >= min_mz and tot_mz <= max_mz:
+                    result.append(tot_spec)
+            else:
+                break
+
+        # 向后查找
+        for sid in range(scan_id + 1, scan_id+1000):
+
+            tot_spec = self.get_ms2_spec(sid, file_name)
+
+            if tot_spec is None:
+                continue
+
+            tot_time = tot_spec['scanList']['scan'][0].get('scan start time')
+
+            tot_mz = (tot_spec['precursorList']['precursor'][0]
+                      ['selectedIonList']['selectedIon'][0].get(
+                'selected ion m/z')
+            )
+
+            if abs(tot_time - target_time) <= window:
+                if tot_mz >= min_mz and tot_mz <= max_mz:
+                    result.append(tot_spec)
+            else:
+                break
+
+        return target_spec, result
