@@ -37,7 +37,9 @@ def multiprocess_row(row, mz_array, intensity_array,
         sequence, modification, charge, abundance_threshold,
         heavy_step, modification_composition)
 
-    # 进行谱图匹配
+    # 进行母离子谱图匹配
+    # NOTE:　这里的实现有问题。现在强度打分占比太高
+    # 之后需要优化打分占比问题
     best_abundance = spec_match_util.match_isotopic_pattern(
         mz_array, intensity_array, all_abundance_isotopic)
 
@@ -45,6 +47,11 @@ def multiprocess_row(row, mz_array, intensity_array,
 
     # 记录最好的丰度
     row["best_abundance"] = best_abundance
+
+    # 进行字离子匹配
+    # TODO: 先说一个思想,就是对于当前这个肽段,找到保留时间接近的谱图
+    # 然后进行子离子匹配
+    # 对子离子进行打分，找到打分最好的一个
 
     return row
 
