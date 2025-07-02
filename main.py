@@ -16,6 +16,8 @@ import spec_util
 import modify_util
 import spec_cache_util
 import spec_match_util
+import ion_util
+import ms2_match_util
 
 # 主要思路
 # 先过滤出所有的轻标肽段
@@ -29,7 +31,7 @@ import spec_match_util
 def multiprocess_row(row, mz_array, intensity_array,
                      abundance_threshold,
                      heavy_step, modification_composition,
-                     near_spec
+                     candidate_array, tol_ppm
                      ):
     sequence = row['Sequence']
     charge = row['Charge']
@@ -44,7 +46,7 @@ def multiprocess_row(row, mz_array, intensity_array,
     # NOTE:　这里的实现有问题。现在强度打分占比太高
     # 之后需要优化打分占比问题
     best_abundance = spec_match_util.match_isotopic_pattern(
-        mz_array, intensity_array, all_abundance_isotopic)
+        mz_array, intensity_array, all_abundance_isotopic, tol_ppm=tol_ppm)
 
     # logging.info("C13重标丰度{}".format(best_abundance))
 
@@ -57,13 +59,23 @@ def multiprocess_row(row, mz_array, intensity_array,
     # 对子离子进行打分，找到打分最好的一个
     # 对 near_spec 进行匹配
 
+    # 获得当前丰度下b,y离子
+    b_ions, y_ions = ion_util.calc_b_y_ions(
+        sequence, modification, best_abundance)
+
+    best_spec_id, total_score = ms2_match_util.match_ms2_pattern(
+        b_ions + y_ions, candidate_array, charge, tol_ppm)
+
+    row["heavy_spec_id"] = best_spec_id
+    row["total_score"] = total_score
     return row
 
 
 def handle_peptide(pfind_filered_path, abundance_threshold,
                    heavy_step, modificationParser,
                    spec_cache, check_point_file,
-                   retent_time_rol, mass_rol
+                   retent_time_rol, mass_rol,
+                   tol_ppm
                    ):
 
     logging.info("处理 {} 文件".format(pfind_filered_path))
@@ -125,8 +137,8 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
                 continue
 
             # 输出seq信息，用于调试
-            # logging.info("handle seq: {} charge: {} modify: {}".format(
-            #     sequence, charge, modification))
+            # logging.info("handle file_name:{} seq: {} charge: {} modify: {}".format(
+            #     filename, sequence, charge, modification))
 
             # 从文件名中获得谱图号和谱图文件名
             spec_filename, ms2id = spec_util.pFind_Filtered_FileName_to_scanid_filename(
@@ -151,16 +163,30 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
             _, c_increase = spec_util.composition_to_formula(all_composition)
 
             # 获得相邻的扫描
-            _, near_spec = spec_cache.get_spectra_near_scan_id(scan_id=int(ms2id),
-                                                               file_name=spec_filename,
-                                                               c_increase=c_increase/charge,
-                                                               mz_rol=mass_rol,
-                                                               window=retent_time_rol)
+            target_spec, near_spec = spec_cache.get_spectra_near_scan_id(
+                scan_id=int(ms2id),
+                file_name=spec_filename,
+                c_increase=c_increase/charge,
+                mz_rol=mass_rol,
+                window=retent_time_rol)
+
+            # 添加所有候选的肽段
+            candidate_array = {}
+
+            # 先记录轻标的谱图
+            candidate_array[target_spec['id']] = (
+                target_spec['m/z array'], target_spec['intensity array'])
+
+            # 记录其他谱图
+            for spec in near_spec:
+                candidate_array[spec['id']] = (
+                    spec['m/z array'], spec['intensity array'])
+
             # 记录在task数组中
             multiprocess_tasks.append((row, mz_array, intensity_array,
-                                      abundance_threshold,
+                                       abundance_threshold,
                                        heavy_step, modification_composition,
-                                       near_spec
+                                       candidate_array, tol_ppm
                                        ))
 
         logging.info("剩余任务数: {}".format(len(multiprocess_tasks)))
@@ -239,12 +265,15 @@ def main():
     # 寻找重标肽段时允许保留时间相差多少
     retent_time_rol = config.getfloat(
         'config', 'retent_time_rol', fallback=0.2)
+    # 谱图匹配的tol_ppm
+    tol_ppm = config.getfloat('config', 'tol_ppm', fallback=20)
 
     # 进行处理肽段
     results_df = handle_peptide(pfind_filered_path, abundance_threshold,
                                 heavy_step, modificationParser,
                                 spec_cache, check_point_file,
-                                retent_time_rol, mass_rol
+                                retent_time_rol, mass_rol,
+                                tol_ppm
                                 )
 
     outfile = config['config']['outfile']
