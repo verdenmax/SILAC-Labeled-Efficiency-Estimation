@@ -128,8 +128,8 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
             charge = row['Charge']
 
             # NOTE: 由于本地没有存储全部文件，所以在本地运行是需要加上过滤条件
-            if not filename.startswith("LUMOS2_20220701_XP_ZY_MC2_155_Mix_1_F1_R1"):
-                continue
+            # if not filename.startswith("LUMOS2_20220701_XP_ZY_MC2_155_Mix_1_F1_R1"):
+            #     continue
 
             # 计算出当前row对应的唯一id，如果出现过就不进行处理
             row_id = row['File_Name']
@@ -192,7 +192,6 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
                                        heavy_step, modification_composition,
                                        candidate_array, tol_ppm
                                        ))
-            break
 
         logging.info("剩余任务数: {}".format(len(multiprocess_tasks)))
 
