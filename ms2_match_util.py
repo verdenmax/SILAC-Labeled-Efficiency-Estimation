@@ -11,7 +11,7 @@ def extract_experimental_peaks(mz_array, intensity_array, theo_ions, charge,
     """
     extracted_intensities = []
     matched_peaks = 0
-    protonmass = mass.calculate_mass(formula='H+')
+    protonmass = 1.00727646677  # mass.calculate_mass(formula='H+')
 
     for ion_type, ion_number, neutral_mass in theo_ions:
         for z in range(1, charge+1):
@@ -41,7 +41,7 @@ def extract_experimental_peaks_plot(mz_array, intensity_array, theo_ions, charge
     专门为画图设计
     """
     extracted_intensities = []
-    protonmass = mass.calculate_mass(formula='H+')
+    protonmass = 1.00727646677  # mass.calculate_mass(formula='H+')
 
     for ion_type, ion_number, neutral_mass in theo_ions:
         for z in range(1, charge+1):
@@ -138,6 +138,7 @@ def match_ms2_pattern(theo_ions, candidate_array, charge,
 
     best_spec_id = None
     best_score = -np.inf
+    score_info = ()
 
     for spec_id, (mz_array, intensity_array) in candidate_array.items():
         # 提取实验峰
@@ -184,6 +185,8 @@ def match_ms2_pattern(theo_ions, candidate_array, charge,
         if total_score > best_score:
             best_score = total_score
             best_spec_id = spec_id
+            score_info = (peak_count_score, intensity_score,
+                          interference_penalty)
 
     # 对打分最高的进行画图
     # logging.info(f"最强匹配谱图号：{best_spec_id},  {best_score}")
@@ -191,4 +194,4 @@ def match_ms2_pattern(theo_ions, candidate_array, charge,
     #     *candidate_array[best_spec_id], theo_ions, charge, tol_ppm=tol_ppm)
     # plot_matched_spectrum(*candidate_array[best_spec_id], exp_intensity)
 
-    return best_spec_id, total_score
+    return best_spec_id, best_score, score_info

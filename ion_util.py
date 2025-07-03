@@ -38,7 +38,7 @@ def parse_mods(mod_string, mass_data):
 def calc_b_y_ions(sequence: str, mod_string: str, best_abundance: float):
     """返回两个列表：b_ions, y_ions"""
 
-    h2o_mass = mass.calculate_mass(formula='H2O')
+    h2o_mass = 18.0105646837  # mass.calculate_mass(formula='H2O')
     # 设置好 mass_data
     mass_data = copy.deepcopy(mass.nist_mass)
 

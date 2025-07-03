@@ -63,11 +63,15 @@ def multiprocess_row(row, mz_array, intensity_array,
     b_ions, y_ions = ion_util.calc_b_y_ions(
         sequence, modification, best_abundance)
 
-    best_spec_id, total_score = ms2_match_util.match_ms2_pattern(
+    best_spec_id, total_score, score_info = ms2_match_util.match_ms2_pattern(
         b_ions + y_ions, candidate_array, charge, tol_ppm)
 
     row["heavy_spec_id"] = best_spec_id
     row["total_score"] = total_score
+
+    (row["peak_count_score"],
+     row["intensity_score"],
+     row["interference_penalty"]) = score_info
     return row
 
 
@@ -124,8 +128,8 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
             charge = row['Charge']
 
             # NOTE: 由于本地没有存储全部文件，所以在本地运行是需要加上过滤条件
-            # if not filename.startswith("LUMOS2_20220701_XP_ZY_MC2_155_Mix_1_F1_R1"):
-            #     continue
+            if not filename.startswith("LUMOS2_20220701_XP_ZY_MC2_155_Mix_1_F1_R1"):
+                continue
 
             # 计算出当前row对应的唯一id，如果出现过就不进行处理
             row_id = row['File_Name']
@@ -188,6 +192,7 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
                                        heavy_step, modification_composition,
                                        candidate_array, tol_ppm
                                        ))
+            break
 
         logging.info("剩余任务数: {}".format(len(multiprocess_tasks)))
 

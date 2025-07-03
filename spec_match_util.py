@@ -109,7 +109,7 @@ def match_isotopic_pattern(mz_array, intensity_array,
     """
 
     best_c13 = None
-    best_score = -np.inf
+    best_score = 0
 
     # 计算整个谱图的总强度作为参考
     total_spectrum_intensity = np.sum(intensity_array)
