@@ -138,7 +138,7 @@ def match_ms2_pattern(theo_ions, candidate_array, charge,
 
     best_spec_id = None
     best_score = -np.inf
-    score_info = ()
+    score_info = (0.0, 0.0, 0.0)
 
     for spec_id, (mz_array, intensity_array) in candidate_array.items():
         # 提取实验峰
