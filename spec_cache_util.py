@@ -2,7 +2,17 @@ from pyteomics import mzml
 import logging
 import re
 import os
+import pickle
+import hashlib
 
+
+def get_file_hash(filepath):
+    """获取文件内容的哈希值用于缓存命名"""
+    hasher = hashlib.md5()
+    with open(filepath, 'rb') as f:
+        buf = f.read()
+        hasher.update(buf)
+    return hasher.hexdigest()
 
 # 将谱图数据缓存到内存中，方便使用
 # NOTE: 这里需要提取出两个信息
@@ -11,6 +21,8 @@ import os
 # 由于会有不同文件的信息，所以最外层是一个{file: {}}
 # 内层的{} 是一个{id: spec} （对于ms1谱图需要）
 # {ms2id : ms1id} （将ms1id转化为ms2id）
+
+
 class SpectrumCache:
     def __init__(self, all_spec_file):
         self.all_spec_file = all_spec_file
@@ -50,6 +62,13 @@ class SpectrumCache:
     def _load_all_spectra(self, mzml_file):
         logging.info("加载谱图文件 {}".format(mzml_file))
 
+        cache_file = f"{get_file_hash(mzml_file)}.cache"
+
+        if os.path.exists(cache_file):
+            logging.info("存在cache，加载cahe {}".format(mzml_file))
+            with open(cache_file, 'rb') as f:
+                return pickle.load(f)
+
         totms1scanid_to_spec = {}
         totms2id_to_ms1id = {}
         totms2scanid_to_spec = {}
@@ -79,6 +98,11 @@ class SpectrumCache:
 
                     # 组件映射关系
                     totms2id_to_ms1id[scan_id] = ms1_id
+
+        # 保存缓存
+        with open(cache_file, 'wb') as f:
+            pickle.dump((totms1scanid_to_spec, totms2id_to_ms1id,
+                        totms2scanid_to_spec), f)
 
         return totms1scanid_to_spec, totms2id_to_ms1id, totms2scanid_to_spec
 
