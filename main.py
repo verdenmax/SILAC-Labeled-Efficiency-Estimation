@@ -60,18 +60,15 @@ def multiprocess_row(row, mz_array, intensity_array,
     # 对 near_spec 进行匹配
 
     # 获得当前丰度下b,y离子
-    b_ions, y_ions = ion_util.calc_b_y_ions(
-        sequence, modification, best_abundance)
+    b_ions, y_ions, sequence_mz = ion_util.calc_b_y_ions(
+        sequence, modification, best_abundance, charge)
 
-    best_spec_id, total_score, score_info = ms2_match_util.match_ms2_pattern(
-        b_ions + y_ions, candidate_array, charge, tol_ppm)
+    best_spec_id, total_score = ms2_match_util.match_ms2_pattern(
+        b_ions + y_ions, candidate_array, sequence_mz, tol_ppm)
 
     row["heavy_spec_id"] = best_spec_id
     row["total_score"] = total_score
 
-    (row["peak_count_score"],
-     row["intensity_score"],
-     row["interference_penalty"]) = score_info
     return row
 
 
@@ -179,12 +176,20 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
 
             # 先记录轻标的谱图
             candidate_array[target_spec['id']] = (
-                target_spec['m/z array'], target_spec['intensity array'])
+                target_spec['m/z array'], target_spec['intensity array'],
+                (target_spec['precursorList']['precursor'][0]
+                           ['selectedIonList']['selectedIon'][0].get(
+                    'selected ion m/z'))
+            )
 
             # 记录其他谱图
             for spec in near_spec:
                 candidate_array[spec['id']] = (
-                    spec['m/z array'], spec['intensity array'])
+                    spec['m/z array'], spec['intensity array'],
+                    (spec['precursorList']['precursor'][0]
+                     ['selectedIonList']['selectedIon'][0].get(
+                        'selected ion m/z'))
+                )
 
             # 记录在task数组中
             multiprocess_tasks.append((row, mz_array, intensity_array,

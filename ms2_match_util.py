@@ -1,20 +1,17 @@
 import numpy as np
-from pyteomics import mass
 import logging
 import matplotlib.pyplot as plt
 
 
-def extract_experimental_peaks(mz_array, intensity_array, theo_ions, charge,
-                               tol_ppm=20):
-    """
-    从实验mz_array和intensity_array中提取与理论m/z相匹配的实验强度
-    """
+def extract_experimental_peaks(mz_array, intensity_array, theo_ions, tol_ppm=20):
+    """ 从实验mz_array和intensity_array中提取与理论m/z相匹配的实验强度 """
+
     extracted_intensities = []
-    matched_peaks = 0
+    matched_mass_shift = []
     protonmass = 1.00727646677  # mass.calculate_mass(formula='H+')
 
     for ion_type, ion_number, neutral_mass in theo_ions:
-        for z in range(1, charge+1):
+        for z in range(1, 6):
             theo_mz = (neutral_mass + z * protonmass) / z
 
             delta = theo_mz * tol_ppm * 1e-6
@@ -23,18 +20,14 @@ def extract_experimental_peaks(mz_array, intensity_array, theo_ions, charge,
             if len(idx) > 0:
                 best_idx = idx[np.argmax(intensity_array[idx])]
 
-                extracted_intensities.append(intensity_array[best_idx])
+                extracted_intensities.append(
+                    intensity_array[best_idx])
+                matched_mass_shift.append(np.abs(mz_array[best_idx] - theo_mz))
 
-                if intensity_array[best_idx] > 0:
-                    matched_peaks += 1
-
-            else:
-                extracted_intensities.append(0.0)
-
-    return extracted_intensities, matched_peaks
+    return extracted_intensities, matched_mass_shift
 
 
-def extract_experimental_peaks_plot(mz_array, intensity_array, theo_ions, charge,
+def extract_experimental_peaks_plot(mz_array, intensity_array, mass_mz, theo_ions,
                                     tol_ppm=20):
     """
     从实验mz_array和intensity_array中提取与理论m/z相匹配的实验强度
@@ -44,7 +37,7 @@ def extract_experimental_peaks_plot(mz_array, intensity_array, theo_ions, charge
     protonmass = 1.00727646677  # mass.calculate_mass(formula='H+')
 
     for ion_type, ion_number, neutral_mass in theo_ions:
-        for z in range(1, charge+1):
+        for z in range(1, 6):
             theo_mz = (neutral_mass + z * protonmass) / z
 
             delta = theo_mz * tol_ppm * 1e-6
@@ -59,38 +52,7 @@ def extract_experimental_peaks_plot(mz_array, intensity_array, theo_ions, charge
     return extracted_intensities
 
 
-def cosine_similarity(a, b):
-    dot_product = np.sum(a * b)
-    norm_a = np.sqrt(np.sum(a**2))
-    norm_b = np.sqrt(np.sum(b**2))
-
-    if norm_a == 0 or norm_b == 0:
-        return 0.0
-
-    return dot_product / (norm_a * norm_b)
-
-
-def i2_normalize(intensity_array):
-    # 检查输入是否为非空数组
-    if len(intensity_array) == 0:
-        raise ValueError("输入强度数组不能为空！")
-
-    # 计算平方强度
-    squared_intensity = intensity_array ** 2
-
-    # 计算总平方强度（分母）
-    total_squared = np.sum(squared_intensity)
-
-    # 避免除以零（如果所有强度为零，则返回均匀分布）
-    if total_squared == 0:
-        return np.ones_like(intensity_array) / len(intensity_array)
-
-    # 归一化
-    normalized = squared_intensity / total_squared
-    return normalized
-
-
-def plot_matched_spectrum(mz_array, intensity_array, matches,
+def plot_matched_spectrum(mz_array, intensity_array, mass_mz, matches,
                           theo_labels=None, title="Spectrum Match"):
     """
     画谱图并标注匹配的 b/y 离子
@@ -130,68 +92,56 @@ def plot_matched_spectrum(mz_array, intensity_array, matches,
     plt.show()
 
 
-def match_ms2_pattern(theo_ions, candidate_array, charge,
-                      tol_ppm=20, shape_weight=0.5):
+# 计算BM25 打分
+def bm25_calc(norm_intensity, mass_error, param_K):
+    score = 0
+
+    for intensity in norm_intensity:
+        score += (intensity * (param_K + 1)) / (intensity + param_K)
+
+    return score / mass_error
+
+
+def match_ms2_pattern(theo_ions, candidate_array, the_mz,
+                      tol_ppm=20, param_K=0.8):
     """
     主函数：对所有的理论同位素分布做匹配，返回最佳匹配结果
     """
 
     best_spec_id = None
     best_score = -np.inf
-    score_info = (0.0, 0.0, 0.0)
 
-    for spec_id, (mz_array, intensity_array) in candidate_array.items():
+    for spec_id, (mz_array, intensity_array, exp_mz) in candidate_array.items():
         # 提取实验峰
-        exp_intensity, matched_peaks = extract_experimental_peaks(
-            mz_array, intensity_array, theo_ions, charge,
+        exp_intensity, _ = extract_experimental_peaks(
+            mz_array, intensity_array, theo_ions,
             tol_ppm=tol_ppm)
 
+        # NOTE: 计算BM_25 打分
+        # BM25 打分是对每一个峰来说的
+        # 每一个峰需要参数 mass_errror  这个是实验离子与理论离子质量偏差绝对值
+        # 然后 intensity(p_i) 就是第i根匹配上S的峰的相对强度
+        # 这里由于没有候选肽段，或者说候选肽段长度一致，所以 len(P) = avrg_length
+        # 所以下面是公式
+        # Score(S,P) = \sum 1/mass_error (intensity(p_i) * (K + 1) / (intensity(p_i) + K))
+        # 这里的intensity 是需要计算出强度差的
+
         # 计算绝对强度相似性(比较总强度)
-        exp_total_intensity = np.sum(exp_intensity)
+        norm_intensity = np.array(exp_intensity) / np.max(intensity_array)
 
-        # 如果没有任何匹配峰，跳过
-        if exp_total_intensity <= 0 or matched_peaks == 0:
-            continue
-
-        # 1. 匹配峰数量分数 (绝对数量和比例)
-        total_peaks = len(theo_ions)
-        peak_count_score = (matched_peaks / total_peaks) * \
-            (1 + np.log1p(matched_peaks))
-
-        # 2. 强度分数 (考虑总强度和相对强度)
-        total_spectrum_intensity = np.sum(intensity_array)
-        intensity_score = np.log1p(exp_total_intensity)
-        relative_intensity_score = exp_total_intensity / total_spectrum_intensity
-
-        # 3. 干扰峰惩罚 (未匹配的高强度峰)
-        unmatched_intensity = total_spectrum_intensity - exp_total_intensity
-        interference_penalty = 1 - \
-            (unmatched_intensity / total_spectrum_intensity)**0.5
-
-        # 4. 相关性分数 (可选，如果需要更精确的匹配)
-        # 需要理论离子的预期强度分布
-        # correlation_score = calculate_intensity_correlation(exp_intensity, theo_ions_intensity)
-
-        # 综合评分
-        total_score = (
-            0.3 * peak_count_score +
-            0.3 * intensity_score +
-            0.2 * relative_intensity_score +
-            0.2 * interference_penalty
-            # + 0.2 * correlation_score (如果可用)
-        )
+        # BM25打分
+        total_score = bm25_calc(
+            norm_intensity, np.abs(the_mz - exp_mz), param_K)
 
         # 更新最佳匹配
         if total_score > best_score:
             best_score = total_score
             best_spec_id = spec_id
-            score_info = (peak_count_score, intensity_score,
-                          interference_penalty)
 
     # 对打分最高的进行画图
     # logging.info(f"最强匹配谱图号：{best_spec_id},  {best_score}")
     # exp_intensity = extract_experimental_peaks_plot(
-    #     *candidate_array[best_spec_id], theo_ions, charge, tol_ppm=tol_ppm)
+    #     *candidate_array[best_spec_id], theo_ions, tol_ppm=tol_ppm)
     # plot_matched_spectrum(*candidate_array[best_spec_id], exp_intensity)
 
-    return best_spec_id, best_score, score_info
+    return best_spec_id, best_score

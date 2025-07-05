@@ -9,7 +9,6 @@ def parse_mods(mod_string, mass_data):
     mod_dict = {}
     if pd.isna(mod_string):
         return mod_dict
-
     for mod in mod_string.strip(";").split(";"):
         try:
             pos_str, mod_name = mod.split(",", 1)
@@ -35,10 +34,11 @@ def parse_mods(mod_string, mass_data):
     return mod_dict
 
 
-def calc_b_y_ions(sequence: str, mod_string: str, best_abundance: float):
+def calc_b_y_ions(sequence: str, mod_string: str, best_abundance: float, charge):
     """返回两个列表：b_ions, y_ions"""
 
     h2o_mass = 18.0105646837  # mass.calculate_mass(formula='H2O')
+    protonmass = 1.00727646677
     # 设置好 mass_data
     mass_data = copy.deepcopy(mass.nist_mass)
 
@@ -80,6 +80,11 @@ def calc_b_y_ions(sequence: str, mod_string: str, best_abundance: float):
         y_mod = sum(mods[pos] for pos in range(n-i+1, n+1) if pos in mods)
         y_ions.append(y_mass + y_mod)
 
+    all_composition, _ = mass.most_probable_isotopic_composition(
+        sequence=sequence[0:i], mass_data=mass_data)
+    sequence_mass = all_composition.mass() + sum(mass for pos, mass in mods)
+    sequence_mz = (sequence_mass + charge * protonmass) / charge
+
     b_ans = [("b", i+1, mass) for i, mass in enumerate(b_ions)]
     y_ans = [("y", i+1, mass) for i, mass in enumerate(y_ions)]
-    return b_ans, y_ans
+    return b_ans, y_ans, sequence_mz
