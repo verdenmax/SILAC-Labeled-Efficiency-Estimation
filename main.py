@@ -60,11 +60,11 @@ def multiprocess_row(row, mz_array, intensity_array,
     # 对 near_spec 进行匹配
 
     # 获得当前丰度下b,y离子
-    b_ions, y_ions, sequence_mz = ion_util.calc_b_y_ions(
+    b_ions, y_ions = ion_util.calc_b_y_ions(
         sequence, modification, best_abundance, charge)
 
     best_spec_id, total_score = ms2_match_util.match_ms2_pattern(
-        b_ions + y_ions, candidate_array, sequence_mz, tol_ppm)
+        b_ions + y_ions, candidate_array, tol_ppm)
 
     row["heavy_spec_id"] = best_spec_id
     row["total_score"] = total_score

@@ -80,11 +80,6 @@ def calc_b_y_ions(sequence: str, mod_string: str, best_abundance: float, charge)
         y_mod = sum(mods[pos] for pos in range(n-i+1, n+1) if pos in mods)
         y_ions.append(y_mass + y_mod)
 
-    all_composition, _ = mass.most_probable_isotopic_composition(
-        sequence=sequence[0:i], mass_data=mass_data)
-    sequence_mass = all_composition.mass() + sum(mass for pos, mass in mods)
-    sequence_mz = (sequence_mass + charge * protonmass) / charge
-
     b_ans = [("b", i+1, mass) for i, mass in enumerate(b_ions)]
     y_ans = [("y", i+1, mass) for i, mass in enumerate(y_ions)]
-    return b_ans, y_ans, sequence_mz
+    return b_ans, y_ans

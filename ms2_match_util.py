@@ -1,5 +1,6 @@
 import numpy as np
 import logging
+import math
 import matplotlib.pyplot as plt
 
 
@@ -22,7 +23,9 @@ def extract_experimental_peaks(mz_array, intensity_array, theo_ions, tol_ppm=20)
 
                 extracted_intensities.append(
                     intensity_array[best_idx])
-                matched_mass_shift.append(np.abs(mz_array[best_idx] - theo_mz))
+                matched_mass_shift.append(
+                    (np.abs(mz_array[best_idx] - theo_mz) * 1e6 / theo_mz)
+                    / tol_ppm)
 
     return extracted_intensities, matched_mass_shift
 
@@ -93,16 +96,18 @@ def plot_matched_spectrum(mz_array, intensity_array, mass_mz, matches,
 
 
 # 计算BM25 打分
-def bm25_calc(norm_intensity, mass_error, param_K):
+def bm25_calc(norm_intensity, matched_mass_shift, param_K):
     score = 0
 
-    for intensity in norm_intensity:
-        score += (intensity * (param_K + 1)) / (intensity + param_K)
+    for intensity, mass_error in zip(norm_intensity, matched_mass_shift):
+        # logging.info("--> {} {}".format(intensity, math.cos(mass_error)))
+        score += ((intensity * (param_K + 1)) /
+                  (intensity + param_K)) * math.cos(mass_error)
 
-    return score / mass_error
+    return score
 
 
-def match_ms2_pattern(theo_ions, candidate_array, the_mz,
+def match_ms2_pattern(theo_ions, candidate_array,
                       tol_ppm=20, param_K=0.8):
     """
     主函数：对所有的理论同位素分布做匹配，返回最佳匹配结果
@@ -113,7 +118,7 @@ def match_ms2_pattern(theo_ions, candidate_array, the_mz,
 
     for spec_id, (mz_array, intensity_array, exp_mz) in candidate_array.items():
         # 提取实验峰
-        exp_intensity, _ = extract_experimental_peaks(
+        exp_intensity, matched_mass_shift = extract_experimental_peaks(
             mz_array, intensity_array, theo_ions,
             tol_ppm=tol_ppm)
 
@@ -131,7 +136,7 @@ def match_ms2_pattern(theo_ions, candidate_array, the_mz,
 
         # BM25打分
         total_score = bm25_calc(
-            norm_intensity, np.abs(the_mz - exp_mz), param_K)
+            norm_intensity, matched_mass_shift, param_K)
 
         # 更新最佳匹配
         if total_score > best_score:
