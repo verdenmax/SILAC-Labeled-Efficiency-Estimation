@@ -66,8 +66,8 @@ def multiprocess_row(row, mz_array, intensity_array,
     total_score, spec_info = ms2_match_util.match_ms2_pattern(
         b_ions + y_ions, candidate_array, tol_ppm)
 
-    # row["heavy_spec_id"] = best_spec_id
-    # row["total_score"] = total_score
+    row["heavy_spec_id"] = spec_info[0]
+    row["total_score"] = total_score
 
     return row, spec_info
 
