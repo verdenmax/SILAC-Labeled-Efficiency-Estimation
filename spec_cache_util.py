@@ -67,7 +67,7 @@ class SpectrumCache:
     def _load_all_spectra(self, mzml_file):
         logging.info("加载谱图文件 {}".format(mzml_file))
 
-        cache_file = f"{get_file_hash(mzml_file)}.cache"
+        cache_file = f"../{get_file_hash(mzml_file)}.cache"
 
         if os.path.exists(cache_file):
             logging.info("存在cache，加载cahe {}".format(mzml_file))
@@ -245,17 +245,41 @@ class SpectrumCache:
                     mz_array = self.ms2_result[file_stem][scanid]['m/z array']
                     intensity_array = self.ms2_result[file_stem][scanid]['intensity array']
 
-                    sorted_indices = sorted(
-                        range(len(mz_array)), key=lambda i: mz_array[i])
+                    # 设定m/z容忍度 (根据仪器精度调整，通常FTMS用0.01，ITMS用0.1)
+                    TOLERANCE = 0.000001  # 单位：m/z
 
-                    spectrum['m/z array'] = [mz_array[i]
+                    # 创建字典合并相同m/z的峰 (保留最高强度)
+                    peak_dict = {}
+                    for mz, intensity in zip(mz_array, intensity_array):
+                        # 查找是否已有接近的m/z值
+                        found = False
+                        for existing_mz in list(peak_dict.keys()):
+                            if abs(mz - existing_mz) <= TOLERANCE:
+                                # 保留强度更高的峰
+                                if intensity > peak_dict[existing_mz]:
+                                    peak_dict[existing_mz] = intensity
+                                found = True
+                                break
+
+                        # 如果是新峰则添加
+                        if not found:
+                            peak_dict[mz] = intensity
+
+                    # 提取合并后的数据
+                    merged_mz = list(peak_dict.keys())
+                    merged_intensity = list(peak_dict.values())
+
+                    sorted_indices = sorted(
+                        range(len(merged_mz)), key=lambda i: merged_mz[i])
+
+                    spectrum['m/z array'] = [merged_mz[i]
                                              for i in sorted_indices]
-                    spectrum['intensity array'] = [intensity_array[i]
+                    spectrum['intensity array'] = [merged_intensity[i]
                                                    for i in sorted_indices]
 
                     spectra.append(spectrum)
                     # logging.info("modify")
-                    # logging.info(spectrum['m/z array'])
+                    # logging.info(spectrum['intensity array'])
 
                     # 将修改后的谱图加入列表
                 elif scanid in self.ms1scanid_to_spec.get(file_stem):
