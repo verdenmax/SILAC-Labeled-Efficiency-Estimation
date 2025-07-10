@@ -63,13 +63,13 @@ def multiprocess_row(row, mz_array, intensity_array,
     b_ions, y_ions = ion_util.calc_b_y_ions(
         sequence, modification, best_abundance, charge)
 
-    best_spec_id, total_score = ms2_match_util.match_ms2_pattern(
+    total_score, spec_info = ms2_match_util.match_ms2_pattern(
         b_ions + y_ions, candidate_array, tol_ppm)
 
-    row["heavy_spec_id"] = best_spec_id
-    row["total_score"] = total_score
+    # row["heavy_spec_id"] = best_spec_id
+    # row["total_score"] = total_score
 
-    return row
+    return row, spec_info
 
 
 def handle_peptide(pfind_filered_path, abundance_threshold,
@@ -207,7 +207,15 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
 
             # 循环future 获得每个运算得到的结果
             for future in as_completed(futures):
-                row = future.result()
+                row, spec_info = future.result()
+
+                filename = row['File_Name']
+
+                # 获得存储的文件名
+                spec_filename, ms2id = spec_util.pFind_Filtered_FileName_to_scanid_filename(
+                    filename)
+
+                spec_cache.add_spec(spec_filename, spec_info)
 
                 # NOTE:在future的循环中
                 processed_rows.append(row)
@@ -219,6 +227,9 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
                                     advance=check_point_save_every)
                     with open(check_point_file, 'wb') as f:
                         pickle.dump(processed_rows, f)
+
+        # 保存生成的假谱图文件
+        spec_cache.save_result()
 
         # 最后一次，更新剩余的
         progress.update(rich_task_progress,

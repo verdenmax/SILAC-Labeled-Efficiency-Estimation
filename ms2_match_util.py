@@ -11,7 +11,7 @@ def extract_experimental_peaks(mz_array, intensity_array, theo_ions, tol_ppm=20)
     matched_mass_shift = []
     protonmass = 1.00727646677  # mass.calculate_mass(formula='H+')
 
-    for ion_type, ion_number, neutral_mass in theo_ions:
+    for ion_type, ion_number, (neutral_mass, light_mass) in theo_ions:
         for z in range(1, 6):
             theo_mz = (neutral_mass + z * protonmass) / z
 
@@ -39,7 +39,9 @@ def extract_experimental_peaks_plot(mz_array, intensity_array, mass_mz, theo_ion
     extracted_intensities = []
     protonmass = 1.00727646677  # mass.calculate_mass(formula='H+')
 
-    for ion_type, ion_number, neutral_mass in theo_ions:
+    matched_light_mz = []
+    matched_light_intensity = []
+    for ion_type, ion_number, (neutral_mass, light_mass) in theo_ions:
         for z in range(1, 6):
             theo_mz = (neutral_mass + z * protonmass) / z
 
@@ -49,10 +51,15 @@ def extract_experimental_peaks_plot(mz_array, intensity_array, mass_mz, theo_ion
             if len(idx) > 0:
                 best_idx = idx[np.argmax(intensity_array[idx])]
 
+                if intensity_array[best_idx] > 0:
+                    matched_light_mz.append(
+                        mz_array[best_idx] - light_mass / z)
+                    matched_light_intensity.append(intensity_array[idx])
+
                 extracted_intensities.append(
                     (ion_type, ion_number, z, theo_mz, intensity_array[best_idx]))
 
-    return extracted_intensities
+    return extracted_intensities, matched_light_mz, matched_light_intensity
 
 
 def plot_matched_spectrum(mz_array, intensity_array, mass_mz, matches,
@@ -145,8 +152,8 @@ def match_ms2_pattern(theo_ions, candidate_array,
 
     # 对打分最高的进行画图
     # logging.info(f"最强匹配谱图号：{best_spec_id},  {best_score}")
-    # exp_intensity = extract_experimental_peaks_plot(
-    #     *candidate_array[best_spec_id], theo_ions, tol_ppm=tol_ppm)
+    exp_intensity, light_mz, light_inten = extract_experimental_peaks_plot(
+        *candidate_array[best_spec_id], theo_ions, tol_ppm=tol_ppm)
     # plot_matched_spectrum(*candidate_array[best_spec_id], exp_intensity)
 
-    return best_spec_id, best_score
+    return best_score, (best_spec_id, light_mz, light_inten)

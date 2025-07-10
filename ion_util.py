@@ -25,13 +25,15 @@ def parse_mods(mod_string, mass_data):
             elif mod_name == "Oxidation[M]":
                 composition = mass.Composition(formula="O1")
 
-            mass_shift = composition.mass()
-
-            mod_dict.setdefault(pos, 0.0)
-            mod_dict[pos] += mass_shift
+            mod_dict.setdefault(pos, mass.Composition(formula=""))
+            mod_dict[pos] += composition
         except Exception:
             continue
     return mod_dict
+
+
+def light_mass_calc(comp):
+    return comp['C[13]'] * 1.003355
 
 
 def calc_b_y_ions(sequence: str, mod_string: str, best_abundance: float, charge):
@@ -66,19 +68,26 @@ def calc_b_y_ions(sequence: str, mod_string: str, best_abundance: float, charge)
         # 先获得b离子的最可能的同位素composition
         b_composition, _ = mass.most_probable_isotopic_composition(
             sequence=sequence[0:i], mass_data=mass_data)
-        b_mass = b_composition.mass() - h2o_mass
         # b_mass = mass.fast_mass(sequence[0:i], ion_type='b')
+        for pos in range(1, i + 1):
+            if pos in mods:
+                b_composition += mods[pos]
 
-        b_mod = sum(mods[pos] for pos in range(1, i + 1) if pos in mods)
-        b_ions.append(b_mass + b_mod)  # b 离子加质子
+        b_mass = b_composition.mass() - h2o_mass
+        b_light_mass = light_mass_calc(b_composition)
+        b_ions.append((b_mass, b_light_mass))  # b 离子加质子
 
         # 获得 y 离子最可能的同位素 composition
         y_composition, _ = mass.most_probable_isotopic_composition(
             sequence=sequence[-i:], mass_data=mass_data)
-        y_mass = y_composition.mass()
         # y_mass = mass.fast_mass(sequence[-i:], ion_type='y')
-        y_mod = sum(mods[pos] for pos in range(n-i+1, n+1) if pos in mods)
-        y_ions.append(y_mass + y_mod)
+        for pos in range(n-i+1, n+1):
+            if pos in mods:
+                y_composition += mods[pos]
+
+        y_mass = y_composition.mass()
+        y_light_mass = light_mass_calc(y_composition)
+        y_ions.append((y_mass, y_light_mass))
 
     b_ans = [("b", i+1, mass) for i, mass in enumerate(b_ions)]
     y_ans = [("y", i+1, mass) for i, mass in enumerate(y_ions)]

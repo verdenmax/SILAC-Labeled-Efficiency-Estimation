@@ -1,4 +1,5 @@
 from pyteomics import mzml
+from pyteomics import mgf
 import logging
 import re
 import os
@@ -8,10 +9,12 @@ import hashlib
 
 def get_file_hash(filepath):
     """获取文件内容的哈希值用于缓存命名"""
-    hasher = hashlib.md5()
-    with open(filepath, 'rb') as f:
-        buf = f.read()
-        hasher.update(buf)
+
+    file_stat = os.stat(filepath)
+    file_info = f"{filepath}-{file_stat.st_mtime_ns}"  # 组合文件名和时间戳
+
+    # 生成哈希
+    hasher = hashlib.md5(file_info.encode('utf-8'))
     return hasher.hexdigest()
 
 # 将谱图数据缓存到内存中，方便使用
@@ -29,6 +32,8 @@ class SpectrumCache:
         self.ms1scanid_to_spec = {}
         self.ms2id_to_ms1id = {}
         self.ms2scanid_to_spec = {}
+
+        self.ms2_result = {}
 
         # NOTE: 已经修改成多文件
         # NOTE: 经过测试，多线程没用
@@ -183,3 +188,80 @@ class SpectrumCache:
                 break
 
         return target_spec, result
+
+    # 保存二级谱假谱
+    def add_spec(self, spec_filename, spec_info):
+        (spec_id, spec_mz, spec_inten) = spec_info
+
+        scan_id = self._extract_scan_number(spec_id)
+
+        spectrum = self.ms2_result.get(spec_filename, {}).get(scan_id)
+
+        if spectrum is None:
+            if spec_filename not in self.ms2_result:
+                self.ms2_result[spec_filename] = {}
+
+            totspec = self.get_ms2_spec(
+                scan_id, spec_filename)
+
+            totspec['m/z array'] = spec_mz
+            totspec['intensity array'] = spec_inten
+
+            self.ms2_result[spec_filename][scan_id] = totspec
+        else:
+            spectrum['m/z array'].extend(spec_mz)
+            spectrum['intensity array'].extend(spec_inten)
+
+            self.ms2_result[spec_filename][scan_id] = spectrum
+
+        # logging.info(self.ms2_result)
+
+    # 保存结果
+    def save_result(self):
+        for mzml_file in self.all_spec_file:
+            file_stem = self._get_filename_stem(mzml_file)
+
+            self._save_spec(file_stem, mzml_file)
+
+    def _save_spec(self, file_stem, input_file):
+        output_file = f"{file_stem}_fake.mgf"
+
+        input_file = re.sub(r'\.mzML$', '.mgf', input_file)
+
+        # 1. 读取 MGF 文件
+        spectra = []
+        with mgf.read(input_file) as reader:
+            for spectrum in reader:
+                # 2. 对每个 MS2 谱图进行修改（示例操作）
+
+                params = spectrum['params']
+
+                title = params['title']
+
+                scanid = self._extract_scan_number(title)
+
+                if scanid in self.ms2_result.get(file_stem):
+                    # 替换原始数据
+                    mz_array = self.ms2_result[file_stem][scanid]['m/z array']
+                    intensity_array = self.ms2_result[file_stem][scanid]['intensity array']
+
+                    sorted_indices = sorted(
+                        range(len(mz_array)), key=lambda i: mz_array[i])
+
+                    spectrum['m/z array'] = [mz_array[i]
+                                             for i in sorted_indices]
+                    spectrum['intensity array'] = [intensity_array[i]
+                                                   for i in sorted_indices]
+
+                    spectra.append(spectrum)
+                    # logging.info("modify")
+                    # logging.info(spectrum['m/z array'])
+
+                    # 将修改后的谱图加入列表
+                elif scanid in self.ms1scanid_to_spec.get(file_stem):
+                    spectra.append(spectrum)
+
+        # 3. 写回新 MGF 文件
+        mgf.write(output=output_file, spectra=spectra)
+
+        logging.info("生成谱图: {}".format(output_file))
