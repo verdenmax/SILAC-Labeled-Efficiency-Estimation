@@ -54,7 +54,7 @@ def extract_experimental_peaks_plot(mz_array, intensity_array, mass_mz, theo_ion
                 if intensity_array[best_idx] > 0:
                     matched_light_mz.append(
                         mz_array[best_idx] - light_mass / z)
-                    matched_light_intensity.append(intensity_array[idx])
+                    matched_light_intensity.append(intensity_array[best_idx])
 
                 extracted_intensities.append(
                     (ion_type, ion_number, z, theo_mz, intensity_array[best_idx]))
