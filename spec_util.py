@@ -157,6 +157,10 @@ def calc_peptide_isotopic_mass(sequence, modification,
     c12_mass, c12_abundance = mass_data['C'][12]
     c13_mass, c13_abundance = mass_data['C'][13]
 
+    # NOTE: 定义初始枚举是0.5开始
+    c12_abundance = 0.5
+    c13_abundance = 0.5
+
     # 定义丰度
     normal_carbon_probs = PeriodicTbl.symbol_to_probs["C"]
     normal_carbon_probs = (c12_abundance, c13_abundance)

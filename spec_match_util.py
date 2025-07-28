@@ -108,8 +108,9 @@ def match_isotopic_pattern(mz_array, intensity_array,
     主函数：对所有的理论同位素分布做匹配，返回最佳匹配结果
     """
 
-    best_c13 = 0.0107
+    best_c13 = 0.5
     best_score = -np.inf
+    best_shape_score = 0
 
     # 计算整个谱图的总强度作为参考
     total_spectrum_intensity = np.sum(intensity_array)
@@ -168,5 +169,6 @@ def match_isotopic_pattern(mz_array, intensity_array,
         if total_score > best_score:
             best_score = total_score
             best_c13 = c13_abundance
+            best_shape_score = shape_score
 
-    return best_c13
+    return best_c13, best_shape_score

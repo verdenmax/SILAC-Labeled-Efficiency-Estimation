@@ -31,6 +31,7 @@ import ms2_match_util
 def multiprocess_row(row, mz_array, intensity_array,
                      abundance_threshold,
                      heavy_step, modification_composition,
+                     light_spec_array,
                      candidate_array, tol_ppm
                      ):
     sequence = row['Sequence']
@@ -45,13 +46,14 @@ def multiprocess_row(row, mz_array, intensity_array,
     # 进行母离子谱图匹配
     # NOTE:　这里的实现有问题。现在强度打分占比太高
     # 之后需要优化打分占比问题
-    best_abundance = spec_match_util.match_isotopic_pattern(
+    best_abundance, ms1_cos_score = spec_match_util.match_isotopic_pattern(
         mz_array, intensity_array, all_abundance_isotopic, tol_ppm=tol_ppm)
 
     # logging.info("C13重标丰度{}".format(best_abundance))
 
     # 记录最好的丰度
     row["best_abundance"] = best_abundance
+    row["ms1_cos"] = ms1_cos_score
 
     # 进行字离子匹配
     # TODO: 先说一个思想,就是对于当前这个肽段,找到保留时间接近的谱图
@@ -63,13 +65,18 @@ def multiprocess_row(row, mz_array, intensity_array,
     b_ions, y_ions = ion_util.calc_b_y_ions(
         sequence, modification, best_abundance, charge)
 
-    total_score, spec_info = ms2_match_util.match_ms2_pattern(
-        b_ions + y_ions, candidate_array, tol_ppm)
+    light_b_ions, light_y_ions = ion_util.calc_b_y_ions(
+        sequence, modification, 0.0127, charge)
 
-    row["heavy_spec_id"] = spec_info[0]
-    row["total_score"] = total_score
+    total_score, best_spec_id = ms2_match_util.match_ms2_pattern(
+        light_b_ions + light_y_ions, b_ions + y_ions,
+        light_spec_array, candidate_array, tol_ppm)
 
-    return row, spec_info
+    row["heavy_spec_id"] = best_spec_id
+    row["ms2_cos_score"] = total_score
+
+    # logging.info(row)
+    return row
 
 
 def handle_peptide(pfind_filered_path, abundance_threshold,
@@ -175,10 +182,10 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
             candidate_array = {}
 
             # 先记录轻标的谱图
-            candidate_array[target_spec['id']] = (
+            light_spec_array = (
                 target_spec['m/z array'], target_spec['intensity array'],
                 (target_spec['precursorList']['precursor'][0]
-                           ['selectedIonList']['selectedIon'][0].get(
+                 ['selectedIonList']['selectedIon'][0].get(
                     'selected ion m/z'))
             )
 
@@ -195,27 +202,28 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
             multiprocess_tasks.append((row, mz_array, intensity_array,
                                        abundance_threshold,
                                        heavy_step, modification_composition,
-                                       candidate_array, tol_ppm
+                                       light_spec_array, candidate_array,
+                                       tol_ppm
                                        ))
 
         logging.info("剩余任务数: {}".format(len(multiprocess_tasks)))
 
         # 进行多进程
-        with ProcessPoolExecutor(max_workers=multiprocessing.cpu_count()) as executor:
+        with ProcessPoolExecutor(max_workers=30) as executor:
             futures = [executor.submit(multiprocess_row, *task)
                        for task in multiprocess_tasks]
 
             # 循环future 获得每个运算得到的结果
             for future in as_completed(futures):
-                row, spec_info = future.result()
+                row = future.result()
 
-                filename = row['File_Name']
-
-                # 获得存储的文件名
-                spec_filename, ms2id = spec_util.pFind_Filtered_FileName_to_scanid_filename(
-                    filename)
-
-                spec_cache.add_spec(spec_filename, spec_info)
+                # filename = row['File_Name']
+                #
+                # # 获得存储的文件名
+                # spec_filename, ms2id = spec_util.pFind_Filtered_FileName_to_scanid_filename(
+                #     filename)
+                #
+                # spec_cache.add_spec(spec_filename, spec_info)
 
                 # NOTE:在future的循环中
                 processed_rows.append(row)
@@ -229,7 +237,7 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
                         pickle.dump(processed_rows, f)
 
         # 保存生成的假谱图文件
-        spec_cache.save_result()
+        # spec_cache.save_result()
 
         # 最后一次，更新剩余的
         progress.update(rich_task_progress,

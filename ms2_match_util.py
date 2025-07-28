@@ -26,6 +26,8 @@ def extract_experimental_peaks(mz_array, intensity_array, theo_ions, tol_ppm=20)
                 matched_mass_shift.append(
                     (np.abs(mz_array[best_idx] - theo_mz) * 1e6 / theo_mz)
                     / tol_ppm)
+            else:
+                extracted_intensities.append(0)
 
     return extracted_intensities, matched_mass_shift
 
@@ -114,14 +116,52 @@ def bm25_calc(norm_intensity, matched_mass_shift, param_K):
     return score
 
 
-def match_ms2_pattern(theo_ions, candidate_array,
-                      tol_ppm=20, param_K=0.8):
+def cosine_similarity(a, b):
+    dot_product = np.sum(a * b)
+    norm_a = np.sqrt(np.sum(a**2))
+    norm_b = np.sqrt(np.sum(b**2))
+
+    if norm_a == 0 or norm_b == 0:
+        return 0.0
+
+    return dot_product / (norm_a * norm_b)
+
+
+def i2_normalize(intensity_array):
+    # 检查输入是否为非空数组
+    if len(intensity_array) == 0:
+        raise ValueError("输入强度数组不能为空！")
+
+    # 计算平方强度
+    squared_intensity = intensity_array ** 2
+
+    # 计算总平方强度（分母）
+    total_squared = np.sum(squared_intensity)
+
+    # 避免除以零（如果所有强度为零，则返回均匀分布）
+    if total_squared == 0:
+        return np.ones_like(intensity_array) / len(intensity_array)
+
+    # 归一化
+    normalized = squared_intensity / total_squared
+    return normalized
+
+
+def match_ms2_pattern(light_theo_ions, theo_ions, light_spec_array,
+                      candidate_array, tol_ppm=20, param_K=0.8):
     """
     主函数：对所有的理论同位素分布做匹配，返回最佳匹配结果
     """
 
     best_spec_id = None
     best_score = -np.inf
+
+    (light_mz_array, light_intensity_array, light_exp_mz) = light_spec_array
+
+    light_match_intensity, _ = extract_experimental_peaks(
+        light_mz_array, light_intensity_array, light_theo_ions)
+
+    light_intensity_norm = i2_normalize(np.array(light_match_intensity))
 
     for spec_id, (mz_array, intensity_array, exp_mz) in candidate_array.items():
         # 提取实验峰
@@ -138,12 +178,17 @@ def match_ms2_pattern(theo_ions, candidate_array,
         # Score(S,P) = \sum 1/mass_error (intensity(p_i) * (K + 1) / (intensity(p_i) + K))
         # 这里的intensity 是需要计算出强度差的
 
-        # 计算绝对强度相似性(比较总强度)
-        norm_intensity = np.array(exp_intensity) / np.max(intensity_array)
+        # # 计算绝对强度相似性(比较总强度)
+        # norm_intensity = np.array(exp_intensity) / np.max(intensity_array)
+        #
+        # # BM25打分
+        # total_score = bm25_calc(
+        #     norm_intensity, matched_mass_shift, param_K)
 
-        # BM25打分
-        total_score = bm25_calc(
-            norm_intensity, matched_mass_shift, param_K)
+        # NOTE: 先暂时只使用cos分数，不使用BM25打分
+        exp_intensity_norm = i2_normalize(np.array(exp_intensity))
+        total_score = cosine_similarity(
+            light_intensity_norm, exp_intensity_norm)
 
         # 更新最佳匹配
         if total_score > best_score:
@@ -152,8 +197,8 @@ def match_ms2_pattern(theo_ions, candidate_array,
 
     # 对打分最高的进行画图
     # logging.info(f"最强匹配谱图号：{best_spec_id},  {best_score}")
-    exp_intensity, light_mz, light_inten = extract_experimental_peaks_plot(
-        *candidate_array[best_spec_id], theo_ions, tol_ppm=tol_ppm)
+    # exp_intensity, light_mz, light_inten = extract_experimental_peaks_plot(
+    #     *candidate_array[best_spec_id], theo_ions, tol_ppm=tol_ppm)
     # plot_matched_spectrum(*candidate_array[best_spec_id], exp_intensity)
 
-    return best_score, (best_spec_id, light_mz, light_inten)
+    return best_score, best_spec_id
