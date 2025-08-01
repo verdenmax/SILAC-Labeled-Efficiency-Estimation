@@ -102,6 +102,43 @@ def plot_matched_spectrum(mz_array, intensity_array, matches,
     plt.show()
 
 
+def plot_abundance_scores(all_abundance_score):
+    """
+    绘制C13丰度与评分的关系图
+    参数：
+        all_abundance_score: 包含元组(c13_abundance, total_score, shape_score)的列表
+    """
+    # 解压数据到三个独立列表
+    c13_abundance = [item[0] for item in all_abundance_score]
+    total_score = [item[1] for item in all_abundance_score]
+    shape_score = [item[2] for item in all_abundance_score]
+
+    # 创建画布和坐标轴
+    plt.figure(figsize=(10, 6))
+
+    # 绘制两条折线
+    plt.plot(c13_abundance, total_score, 'o-',
+             label='Total Score', linewidth=2, markersize=8)
+    plt.plot(c13_abundance, shape_score, 's--',
+             label='Shape Score', linewidth=2, markersize=8)
+
+    # 设置坐标轴标签和标题
+    plt.xlabel('C13 Abundance', fontsize=12)
+    plt.ylabel('Score Value', fontsize=12)
+    plt.title('C13 Abundance vs. Total Score & Shape Score', fontsize=14)
+
+    # 设置横坐标范围（0.5到1.0）
+    plt.xlim(0.5, 1.0)
+
+    # 添加网格和图例
+    plt.grid(True, linestyle='--', alpha=0.7)
+    plt.legend(fontsize=10)
+
+    # 自动调整布局并显示
+    plt.tight_layout()
+    plt.show()
+
+
 def match_isotopic_pattern(mz_array, intensity_array,
                            all_abundance_isotopic, tol_ppm=20, shape_weight=0.5):
     """
@@ -115,6 +152,9 @@ def match_isotopic_pattern(mz_array, intensity_array,
     # 计算整个谱图的总强度作为参考
     total_spectrum_intensity = np.sum(intensity_array)
     # NOTE: 不需要记录base
+
+    # 不同丰度的分数，利用这个丰度分数来进行画图
+    all_abundance_score = []
 
     # plot_matched_spectrum(mz_array, intensity_array, base_intensity)
     for c13_abundance, theo_array in all_abundance_isotopic.items():
@@ -165,10 +205,14 @@ def match_isotopic_pattern(mz_array, intensity_array,
         elif relative_intensity < 0.01:  # 如果匹配峰强度很弱
             total_score *= 0.8
 
+        all_abundance_score.append((c13_abundance, total_score, shape_score))
         # 更新最佳匹配
         if total_score > best_score:
             best_score = total_score
             best_c13 = c13_abundance
             best_shape_score = shape_score
+
+    # NOTE: 画图
+    # plot_abundance_scores(all_abundance_score)
 
     return best_c13, best_shape_score
