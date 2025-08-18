@@ -56,7 +56,8 @@ def extract_experimental_peaks_plot(mz_array, intensity_array, mass_mz, theo_ion
                 if intensity_array[best_idx] > 0:
                     matched_light_mz.append(
                         mz_array[best_idx] - light_mass / z)
-                    matched_light_intensity.append(intensity_array[best_idx])
+                    matched_light_intensity.append(
+                        intensity_array[best_idx])
 
                 extracted_intensities.append(
                     (ion_type, ion_number, z, theo_mz, intensity_array[best_idx]))
@@ -195,10 +196,18 @@ def match_ms2_pattern(light_theo_ions, theo_ions, light_spec_array,
             best_score = total_score
             best_spec_id = spec_id
 
+    # exp_intensity, light_mz, light_inten = extract_experimental_peaks_plot(
+    #     light_mz_array, light_intensity_array, 0.0, light_theo_ions, tol_ppm=tol_ppm)
+    # plot_matched_spectrum(
+    #     light_mz_array, light_intensity_array, 0.0, exp_intensity)
+
     # 对打分最高的进行画图
     # logging.info(f"最强匹配谱图号：{best_spec_id},  {best_score}")
-    # exp_intensity, light_mz, light_inten = extract_experimental_peaks_plot(
-    #     *candidate_array[best_spec_id], theo_ions, tol_ppm=tol_ppm)
+    if best_spec_id is None:
+        light_mz, light_inten = light_mz_array, light_intensity_array
+    else:
+        exp_intensity, light_mz, light_inten = extract_experimental_peaks_plot(
+            *candidate_array[best_spec_id], theo_ions, tol_ppm=tol_ppm)
     # plot_matched_spectrum(*candidate_array[best_spec_id], exp_intensity)
 
-    return best_score, best_spec_id
+    return best_score, (best_spec_id, light_mz, light_inten)

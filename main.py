@@ -68,15 +68,15 @@ def multiprocess_row(row, mz_array, intensity_array,
     light_b_ions, light_y_ions = ion_util.calc_b_y_ions(
         sequence, modification, 0.0127, charge)
 
-    total_score, best_spec_id = ms2_match_util.match_ms2_pattern(
+    total_score, spec_info = ms2_match_util.match_ms2_pattern(
         light_b_ions + light_y_ions, b_ions + y_ions,
         light_spec_array, candidate_array, tol_ppm)
 
-    row["heavy_spec_id"] = best_spec_id
+    row["heavy_spec_id"] = spec_info[0]
     row["ms2_cos_score"] = total_score
 
     # logging.info(row)
-    return row
+    return row, spec_info
 
 
 def handle_peptide(pfind_filered_path, abundance_threshold,
@@ -209,21 +209,22 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
         logging.info("剩余任务数: {}".format(len(multiprocess_tasks)))
 
         # 进行多进程
-        with ProcessPoolExecutor(max_workers=30) as executor:
+        with ProcessPoolExecutor(max_workers=25) as executor:
             futures = [executor.submit(multiprocess_row, *task)
                        for task in multiprocess_tasks]
 
             # 循环future 获得每个运算得到的结果
             for future in as_completed(futures):
-                row = future.result()
+                row, spec_info = future.result()
 
-                # filename = row['File_Name']
-                #
-                # # 获得存储的文件名
-                # spec_filename, ms2id = spec_util.pFind_Filtered_FileName_to_scanid_filename(
-                #     filename)
-                #
-                # spec_cache.add_spec(spec_filename, spec_info)
+                filename = row['File_Name']
+
+                # 获得存储的文件名
+                spec_filename, ms2id = spec_util.pFind_Filtered_FileName_to_scanid_filename(
+                    filename)
+
+                if not spec_info[0] is None:
+                    spec_cache.add_spec(spec_filename, spec_info)
 
                 # NOTE:在future的循环中
                 processed_rows.append(row)
@@ -237,7 +238,7 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
                         pickle.dump(processed_rows, f)
 
         # 保存生成的假谱图文件
-        # spec_cache.save_result()
+        spec_cache.save_result()
 
         # 最后一次，更新剩余的
         progress.update(rich_task_progress,

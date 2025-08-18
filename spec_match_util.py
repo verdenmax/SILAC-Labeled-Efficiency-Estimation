@@ -120,15 +120,17 @@ def plot_abundance_scores(all_abundance_score):
     plt.plot(c13_abundance, total_score, 'o-',
              label='Total Score', linewidth=2, markersize=8)
     plt.plot(c13_abundance, shape_score, 's--',
-             label='Shape Score', linewidth=2, markersize=8)
+             label='ms1 cosine', linewidth=2, markersize=8)
+
+    logging.info(shape_score)
 
     # 设置坐标轴标签和标题
     plt.xlabel('C13 Abundance', fontsize=12)
     plt.ylabel('Score Value', fontsize=12)
-    plt.title('C13 Abundance vs. Total Score & Shape Score', fontsize=14)
 
     # 设置横坐标范围（0.5到1.0）
     plt.xlim(0.5, 1.0)
+    # plt.ylim(0, 1.0)
 
     # 添加网格和图例
     plt.grid(True, linestyle='--', alpha=0.7)
