@@ -18,12 +18,32 @@ def pFind_Filtered_FileName_to_scanid_filename(fileName):
     return specfilename, scanid
 
 
+# 如果找到了不支持的修饰，返回True
+def check_modify(modification, modificationParser):
+    if not pd.isna(modification):
+        for x in modification.split(';')[:-1]:
+            if not modificationParser.have_modify(x.split(',')[1]):
+                return True
+
+    return False
+
+
 # 将修饰字符串，根据modificationParser 中记录，转化为 Compostion 类
 def modification_to_compositon(modification, modificationParser):
     ans = mass.Composition(formula="")
     if not pd.isna(modification):
         for x in modification.split(';')[:-1]:
             ans += modificationParser.get_comopsition(x.split(',')[1])
+
+    return ans
+
+
+# 将修饰字符串，根据modificationParser 中记录，转化为 Compostion 类
+def modification_to_compositon_map(modification, modificationParser):
+    ans = {}
+    if not pd.isna(modification):
+        for x in modification.split(';')[:-1]:
+            ans[x] = modificationParser.get_comopsition(x.split(',')[1])
 
     return ans
 

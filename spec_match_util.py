@@ -207,6 +207,7 @@ def match_isotopic_pattern(mz_array, intensity_array,
         elif relative_intensity < 0.01:  # 如果匹配峰强度很弱
             total_score *= 0.8
 
+        total_score = shape_score
         all_abundance_score.append((c13_abundance, total_score, shape_score))
         # 更新最佳匹配
         if total_score > best_score:

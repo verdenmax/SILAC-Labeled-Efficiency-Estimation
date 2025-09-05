@@ -41,6 +41,9 @@ class ModificationParser:
         """返回某个修饰的质量增益"""
         return self.modifications.get(mod_name, {}).get("mass_shift")
 
+    def have_modify(self, mod_name):
+        return mod_name in self.modifications
+
     def get_all_mods(self):
         """返回所有修饰名 + mass_shift + neutral_loss 的三元组列表"""
         return [

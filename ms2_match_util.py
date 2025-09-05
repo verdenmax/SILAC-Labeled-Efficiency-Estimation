@@ -204,7 +204,7 @@ def match_ms2_pattern(light_theo_ions, theo_ions, light_spec_array,
     # 对打分最高的进行画图
     # logging.info(f"最强匹配谱图号：{best_spec_id},  {best_score}")
     if best_spec_id is None:
-        light_mz, light_inten = light_mz_array, light_intensity_array
+        light_mz, light_inten = None, None
     else:
         exp_intensity, light_mz, light_inten = extract_experimental_peaks_plot(
             *candidate_array[best_spec_id], theo_ions, tol_ppm=tol_ppm)

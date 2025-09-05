@@ -4,7 +4,7 @@ import copy
 import logging
 
 
-def parse_mods(mod_string, mass_data):
+def parse_mods(mod_string, modification_map, mass_data):
     """解析修饰字符串为位置:质量字典"""
     mod_dict = {}
     if pd.isna(mod_string):
@@ -24,6 +24,8 @@ def parse_mods(mod_string, mass_data):
                 composition = mass.Composition(formula="H3C2N1O1")
             elif mod_name == "Oxidation[M]":
                 composition = mass.Composition(formula="O1")
+            elif mod_name in modification_map:
+                composition = modification_map[mod_name]
 
             mod_dict.setdefault(pos, mass.Composition(formula=""))
             mod_dict[pos] += composition
@@ -36,7 +38,7 @@ def light_mass_calc(comp):
     return comp['C[13]'] * 1.003355
 
 
-def calc_b_y_ions(sequence: str, mod_string: str, best_abundance: float, charge):
+def calc_b_y_ions(sequence: str, mod_string: str, modification_map, best_abundance: float, charge):
     """返回两个列表：b_ions, y_ions"""
 
     h2o_mass = 18.0105646837  # mass.calculate_mass(formula='H2O')
@@ -57,7 +59,7 @@ def calc_b_y_ions(sequence: str, mod_string: str, best_abundance: float, charge)
     mass_data['C'][13] = (c13_mass, c13_abundance)
 
     # 进行解析修饰，其中只有Acetyl修饰需要考虑丰度
-    mods = parse_mods(mod_string, mass_data=mass_data)
+    mods = parse_mods(mod_string, modification_map, mass_data=mass_data)
 
     b_ions = []
     y_ions = []

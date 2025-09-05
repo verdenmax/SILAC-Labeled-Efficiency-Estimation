@@ -190,10 +190,10 @@ class SpectrumCache:
         return target_spec, result
 
     # 保存二级谱假谱
-    def add_spec(self, spec_filename, spec_info):
+    def add_spec(self, spec_filename, spec_info, scan_id):
         (spec_id, spec_mz, spec_inten) = spec_info
 
-        scan_id = self._extract_scan_number(spec_id)
+        # scan_id = self._extract_scan_number(spec_id)
 
         spectrum = self.ms2_result.get(spec_filename, {}).get(scan_id)
 

@@ -29,6 +29,7 @@ import ms2_match_util
 
 # NOTE: 多进程，处理这一行的数据
 def multiprocess_row(row, mz_array, intensity_array,
+                     modification_map,
                      abundance_threshold,
                      heavy_step, modification_composition,
                      light_spec_array,
@@ -63,10 +64,10 @@ def multiprocess_row(row, mz_array, intensity_array,
 
     # 获得当前丰度下b,y离子
     b_ions, y_ions = ion_util.calc_b_y_ions(
-        sequence, modification, best_abundance, charge)
+        sequence, modification, modification_map, best_abundance, charge)
 
     light_b_ions, light_y_ions = ion_util.calc_b_y_ions(
-        sequence, modification, 0.0127, charge)
+        sequence, modification, modification_map, 0.0127, charge)
 
     total_score, spec_info = ms2_match_util.match_ms2_pattern(
         light_b_ions + light_y_ions, b_ions + y_ions,
@@ -76,7 +77,7 @@ def multiprocess_row(row, mz_array, intensity_array,
     row["ms2_cos_score"] = total_score
 
     # logging.info(row)
-    return row, spec_info
+    return row
 
 
 def handle_peptide(pfind_filered_path, abundance_threshold,
@@ -148,6 +149,12 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
             # logging.info("handle file_name:{} seq: {} charge: {} modify: {}".format(
             #     filename, sequence, charge, modification))
 
+            # 跳过处理，跳过不支持的修饰
+            if spec_util.check_modify(modification, modificationParser):
+                progress.update(rich_task_progress,
+                                advance=1)
+                continue
+
             # 从文件名中获得谱图号和谱图文件名
             spec_filename, ms2id = spec_util.pFind_Filtered_FileName_to_scanid_filename(
                 filename)
@@ -158,6 +165,10 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
 
             # 计算出修饰的成分
             modification_composition = spec_util.modification_to_compositon(
+                modification, modificationParser)
+
+            # 计算出修饰的成分
+            modification_map = spec_util.modification_to_compositon_map(
                 modification, modificationParser)
 
             # 根据上面获得的spec谱图和 all_abundance_isotopic 进行 谱图match
@@ -200,6 +211,7 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
 
             # 记录在task数组中
             multiprocess_tasks.append((row, mz_array, intensity_array,
+                                       modification_map,
                                        abundance_threshold,
                                        heavy_step, modification_composition,
                                        light_spec_array, candidate_array,
@@ -215,7 +227,7 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
 
             # 循环future 获得每个运算得到的结果
             for future in as_completed(futures):
-                row, spec_info = future.result()
+                row = future.result()
 
                 filename = row['File_Name']
 
@@ -223,8 +235,10 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
                 spec_filename, ms2id = spec_util.pFind_Filtered_FileName_to_scanid_filename(
                     filename)
 
-                if not spec_info[0] is None:
-                    spec_cache.add_spec(spec_filename, spec_info)
+                # spec_id = row['Scan_No']
+                #
+                # if not spec_info[0] is None:
+                #     spec_cache.add_spec(spec_filename, spec_info, spec_id)
 
                 # NOTE:在future的循环中
                 processed_rows.append(row)
@@ -238,7 +252,7 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
                         pickle.dump(processed_rows, f)
 
         # 保存生成的假谱图文件
-        spec_cache.save_result()
+        # spec_cache.save_result()
 
         # 最后一次，更新剩余的
         progress.update(rich_task_progress,
