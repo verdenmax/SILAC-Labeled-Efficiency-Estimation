@@ -24,7 +24,7 @@ def parse_mods(mod_string, modification_map, mass_data):
                 composition = mass.Composition(formula="H3C2N1O1")
             elif mod_name == "Oxidation[M]":
                 composition = mass.Composition(formula="O1")
-            elif mod_name in modification_map:
+            else:
                 composition = modification_map[mod_name]
 
             mod_dict.setdefault(pos, mass.Composition(formula=""))

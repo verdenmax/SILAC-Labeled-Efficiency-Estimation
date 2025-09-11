@@ -191,7 +191,7 @@ def calc_peptide_isotopic_mass(sequence, modification,
     # 记录这个C13_abundance对应的所有同位素峰
     result = {}
 
-    while c12_abundance > 0.001:
+    while c12_abundance > 0.0002:
         # 步长和最后一次取min，防止c12减少到最小，由于库不能是0，所以这里设置0.00001
         delta = min(heavy_step, c12_abundance - 0.00001)
 

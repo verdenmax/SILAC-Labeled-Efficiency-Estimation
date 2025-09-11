@@ -136,6 +136,11 @@ class SpectrumCache:
                          'selected ion m/z')
                      )
 
+        target_charge = (target_spec['precursorList']['precursor'][0]
+                         ['selectedIonList']['selectedIon'][0].get(
+                         'charge state')
+                         )
+
         # 计算出最小的mz和最大的mz，进行过滤
         min_mz = target_mz - mz_rol
         max_mz = target_mz + c_increase + mz_rol
@@ -160,6 +165,13 @@ class SpectrumCache:
                 'selected ion m/z')
             )
 
+            tot_charge = (tot_spec['precursorList']['precursor'][0]
+                          ['selectedIonList']['selectedIon'][0].get(
+                'charge state'))
+
+            if tot_charge != target_charge:
+                continue
+
             if abs(tot_time - target_time) <= window:
                 if tot_mz >= min_mz and tot_mz <= max_mz:
                     result.append(tot_spec)
@@ -180,6 +192,13 @@ class SpectrumCache:
                       ['selectedIonList']['selectedIon'][0].get(
                 'selected ion m/z')
             )
+
+            tot_charge = (tot_spec['precursorList']['precursor'][0]
+                          ['selectedIonList']['selectedIon'][0].get(
+                'charge state'))
+
+            if tot_charge != target_charge:
+                continue
 
             if abs(tot_time - target_time) <= window:
                 if tot_mz >= min_mz and tot_mz <= max_mz:
