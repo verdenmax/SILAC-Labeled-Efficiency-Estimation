@@ -76,6 +76,9 @@ def multiprocess_row(row, mz_array, intensity_array,
     row["heavy_spec_id"] = spec_info[0]
     row["ms2_cos_score"] = total_score
 
+    row['light_match_len'] = spec_info[3]
+    row['heavy_match_len'] = spec_info[4]
+
     # logging.info(row)
     return row
 
@@ -89,7 +92,7 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
 
     logging.info("处理 {} 文件".format(pfind_filered_path))
     # 读取文件
-    df = pd.read_csv(pfind_filered_path, sep='\t')
+    df = pd.read_csv(pfind_filered_path, sep=',')
 
     # 筛选出轻标的行
     df = spec_util.filter_label_light(df)

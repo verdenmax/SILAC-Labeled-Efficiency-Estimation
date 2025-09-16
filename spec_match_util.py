@@ -57,14 +57,14 @@ def i2_normalize(intensity_array):
     squared_intensity = intensity_array ** 2
 
     # 计算总平方强度（分母）
-    total_squared = np.sum(squared_intensity)
+    total_squared = np.sqrt(np.sum(squared_intensity))
 
     # 避免除以零（如果所有强度为零，则返回均匀分布）
-    if total_squared == 0:
-        return np.ones_like(intensity_array) / len(intensity_array)
+    if np.all(intensity_array == 0):
+        return np.zeros_like(intensity_array)
 
     # 归一化
-    normalized = squared_intensity / total_squared
+    normalized = intensity_array / total_squared
     return normalized
 
 

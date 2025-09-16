@@ -12,7 +12,7 @@ def extract_experimental_peaks(mz_array, intensity_array, theo_ions, tol_ppm=20)
     protonmass = 1.00727646677  # mass.calculate_mass(formula='H+')
 
     for ion_type, ion_number, (neutral_mass, light_mass) in theo_ions:
-        for z in range(1, 6):
+        for z in range(1, 3):
             theo_mz = (neutral_mass + z * protonmass) / z
 
             delta = theo_mz * tol_ppm * 1e-6
@@ -44,7 +44,7 @@ def extract_experimental_peaks_plot(mz_array, intensity_array, mass_mz, theo_ion
     matched_light_mz = []
     matched_light_intensity = []
     for ion_type, ion_number, (neutral_mass, light_mass) in theo_ions:
-        for z in range(1, 6):
+        for z in range(1, 3):
             theo_mz = (neutral_mass + z * protonmass) / z
 
             delta = theo_mz * tol_ppm * 1e-6
@@ -137,14 +137,14 @@ def i2_normalize(intensity_array):
     squared_intensity = intensity_array ** 2
 
     # 计算总平方强度（分母）
-    total_squared = np.sum(squared_intensity)
+    total_squared = np.sqrt(np.sum(squared_intensity))
 
-    # 避免除以零（如果所有强度为零，则返回均匀分布）
-    if total_squared == 0:
-        return np.ones_like(intensity_array) / len(intensity_array)
+    # 避免除以零
+    if np.all(intensity_array == 0):
+        return np.zeros_like(intensity_array)
 
     # 归一化
-    normalized = squared_intensity / total_squared
+    normalized = intensity_array / total_squared
     return normalized
 
 
@@ -156,11 +156,18 @@ def match_ms2_pattern(light_theo_ions, theo_ions, light_spec_array,
 
     best_spec_id = None
     best_score = -np.inf
+    best_light_match_len = 0
+    best_heavy_match_len = 0
 
     (light_mz_array, light_intensity_array, light_exp_mz) = light_spec_array
 
-    light_match_intensity, _ = extract_experimental_peaks(
+    light_match_intensity, matched_mass_shift = extract_experimental_peaks(
         light_mz_array, light_intensity_array, light_theo_ions)
+
+    best_light_match_len = len(matched_mass_shift)
+
+    if len(matched_mass_shift) < 4:
+        return best_score, (best_spec_id, None, None, best_light_match_len, best_heavy_match_len)
 
     light_intensity_norm = i2_normalize(np.array(light_match_intensity))
 
@@ -169,6 +176,9 @@ def match_ms2_pattern(light_theo_ions, theo_ions, light_spec_array,
         exp_intensity, matched_mass_shift = extract_experimental_peaks(
             mz_array, intensity_array, theo_ions,
             tol_ppm=tol_ppm)
+
+        # if len(matched_mass_shift) < 4:
+        #     continue
 
         # NOTE: 计算BM_25 打分
         # BM25 打分是对每一个峰来说的
@@ -195,6 +205,7 @@ def match_ms2_pattern(light_theo_ions, theo_ions, light_spec_array,
         if total_score > best_score:
             best_score = total_score
             best_spec_id = spec_id
+            best_heavy_match_len = len(matched_mass_shift)
 
     # exp_intensity, light_mz, light_inten = extract_experimental_peaks_plot(
     #     light_mz_array, light_intensity_array, 0.0, light_theo_ions, tol_ppm=tol_ppm)
@@ -207,7 +218,15 @@ def match_ms2_pattern(light_theo_ions, theo_ions, light_spec_array,
         light_mz, light_inten = None, None
     else:
         exp_intensity, light_mz, light_inten = extract_experimental_peaks_plot(
-            *candidate_array[best_spec_id], theo_ions, tol_ppm=tol_ppm)
-    # plot_matched_spectrum(*candidate_array[best_spec_id], exp_intensity)
+            light_mz_array, light_intensity_array, 0.0, light_theo_ions, tol_ppm=tol_ppm)
+        plot_matched_spectrum(
+            light_mz_array, light_intensity_array, 0.0, exp_intensity)
 
-    return best_score, (best_spec_id, light_mz, light_inten)
+        exp_intensity, light_mz, light_inten = extract_experimental_peaks_plot(
+            *candidate_array[best_spec_id], theo_ions, tol_ppm=tol_ppm)
+
+        plot_matched_spectrum(*candidate_array[best_spec_id], exp_intensity)
+
+        # 对打分最高的进行画图
+
+    return best_score, (best_spec_id, light_mz, light_inten, best_light_match_len, best_heavy_match_len)
