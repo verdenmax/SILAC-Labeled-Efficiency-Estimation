@@ -166,7 +166,7 @@ class SpectrumCache:
                 continue
 
             # 跳过轻标
-            if int(sid) in self.light_ms2id:
+            if int(sid) in self.light_ms2id[file_name]:
                 continue
 
             tot_time = tot_spec['scanList']['scan'][0].get('scan start time')
@@ -198,7 +198,7 @@ class SpectrumCache:
                 continue
 
             # 跳过轻标
-            if int(sid) in self.light_ms2id:
+            if int(sid) in self.light_ms2id[file_name]:
                 continue
 
             tot_time = tot_spec['scanList']['scan'][0].get('scan start time')
