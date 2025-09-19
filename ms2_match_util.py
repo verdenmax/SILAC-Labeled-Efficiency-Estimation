@@ -217,16 +217,16 @@ def match_ms2_pattern(light_theo_ions, theo_ions, light_spec_array,
     if best_spec_id is None:
         light_mz, light_inten = None, None
     else:
-        exp_intensity, light_mz, light_inten = extract_experimental_peaks_plot(
-            light_mz_array, light_intensity_array, 0.0, light_theo_ions, tol_ppm=tol_ppm)
-        plot_matched_spectrum(
-            light_mz_array, light_intensity_array, 0.0, exp_intensity)
+        # 轻标结果和画图
+        # exp_intensity, light_mz, light_inten = extract_experimental_peaks_plot(
+        #     light_mz_array, light_intensity_array, 0.0, light_theo_ions, tol_ppm=tol_ppm)
+        # plot_matched_spectrum(
+        #     light_mz_array, light_intensity_array, 0.0, exp_intensity)
 
         exp_intensity, light_mz, light_inten = extract_experimental_peaks_plot(
             *candidate_array[best_spec_id], theo_ions, tol_ppm=tol_ppm)
 
-        plot_matched_spectrum(*candidate_array[best_spec_id], exp_intensity)
-
-        # 对打分最高的进行画图
+        # 重标进行画图
+        # plot_matched_spectrum(*candidate_array[best_spec_id], exp_intensity)
 
     return best_score, (best_spec_id, light_mz, light_inten, best_light_match_len, best_heavy_match_len)

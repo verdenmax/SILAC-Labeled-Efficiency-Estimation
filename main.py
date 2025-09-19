@@ -92,10 +92,24 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
 
     logging.info("处理 {} 文件".format(pfind_filered_path))
     # 读取文件
-    df = pd.read_csv(pfind_filered_path, sep=',')
+    df = pd.read_csv(pfind_filered_path, sep='\t')
 
     # 筛选出轻标的行
     df = spec_util.filter_label_light(df)
+
+    for _, row in df.iterrows():
+        filename = row['File_Name']
+        modification = row['Modification']
+
+        # 跳过处理，跳过不支持的修饰
+        if spec_util.check_modify(modification, modificationParser):
+            continue
+
+        # 从文件名中获得谱图号和谱图文件名
+        spec_filename, ms2id = spec_util.pFind_Filtered_FileName_to_scanid_filename(
+            filename)
+
+        spec_cache.add_light_ms2_spec(ms2id, spec_filename)
 
     # 处理checkPoint
     if os.path.exists(check_point_file):

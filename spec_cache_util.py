@@ -33,6 +33,8 @@ class SpectrumCache:
         self.ms2id_to_ms1id = {}
         self.ms2scanid_to_spec = {}
 
+        self.light_ms2id = {}
+
         self.ms2_result = {}
 
         # NOTE: 已经修改成多文件
@@ -47,6 +49,8 @@ class SpectrumCache:
                 self.ms2id_to_ms1id[file_stem],
                 self.ms2scanid_to_spec[file_stem]
             ) = self._load_all_spectra(mzml_file)
+
+            self.light_ms2id[file_stem] = set()
 
     def _get_filename_stem(self, filepath):
         filename = os.path.basename(filepath)
@@ -115,6 +119,9 @@ class SpectrumCache:
         # 根据扫描号，获得谱图信息
         return self.ms2scanid_to_spec.get(file_name, {}).get(int(scan_id))
 
+    def add_light_ms2_spec(self, scan_id, file_name):
+        self.light_ms2id[file_name].add(int(scan_id))
+
     def get_ms1spectrum_by_ms2scan_id(self, scan_id, file_name):
         # 先获得ms1_id，然后获得spec
         # NOTE: 注意，从{}中查询时，id需要是int
@@ -158,6 +165,10 @@ class SpectrumCache:
             if tot_spec is None:
                 continue
 
+            # 跳过轻标
+            if int(sid) in self.light_ms2id:
+                continue
+
             tot_time = tot_spec['scanList']['scan'][0].get('scan start time')
 
             tot_mz = (tot_spec['precursorList']['precursor'][0]
@@ -184,6 +195,10 @@ class SpectrumCache:
             tot_spec = self.get_ms2_spec(sid, file_name)
 
             if tot_spec is None:
+                continue
+
+            # 跳过轻标
+            if int(sid) in self.light_ms2id:
                 continue
 
             tot_time = tot_spec['scanList']['scan'][0].get('scan start time')
