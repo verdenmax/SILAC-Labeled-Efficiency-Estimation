@@ -1,9 +1,7 @@
 from pyteomics import mass
 import pandas as pd
-import logging
-import copy
 import IsoSpecPy
-from IsoSpecPy import PeriodicTbl
+import logging
 
 
 def filter_label_light(df):
@@ -58,16 +56,12 @@ def mass_to_mz(mz, charge):
 def composition_to_formula(comp):
     # 按照 Hill 顺序：C, H, 然后其余按字母
     elements = list(comp.keys())
-    c_count = 0
     formula = ''
     for elem in elements:
         count = comp[elem]
-        if elem == 'C':
-            c_count = count
-        else:
-            formula += f'{elem}{count}'
+        formula += f'{elem}{count}'
 
-    return formula, c_count
+    return formula
 
 
 # 将接近的mz合并，并且保留丰度最大的那个
@@ -116,26 +110,11 @@ def merge_close_mz(mz_abundance_pairs, threshold=0.01):
 # 计算出同位素分布质荷比
 # FIXME: 现在使用库pyteomics 来计算同位素分布，较慢
 # 之后应该修改为IsoSpecPy
-def calc_isotopic_mz(composition, radiolabelled_carbon_probs,
-                     abundance_threshold, charge):
-
-    # 从composition中获得formula和C的个数
-    formula, c_count = composition_to_formula(composition)
-
-    # 获得
-    iso = IsoSpecPy.IsoTotalProb(formula=formula,
-                                 atomCounts=(c_count,),
-                                 isotopeMasses=(
-                                     PeriodicTbl.symbol_to_masses["C"],),
-                                 isotopeProbabilities=(
-                                     radiolabelled_carbon_probs,),
-                                 # And the rest of parameters for configuration
-                                 prob_to_cover=abundance_threshold,
-                                 get_confs=False)
+def calc_isotopic_mz(isotopic, charge, modified_mass):
 
     # 创建 (mz, abundance) 对的列表
-    mz_abundance_pairs = [(mass_to_mz(mz, charge), abundance)
-                          for mz, abundance in iso]
+    mz_abundance_pairs = [(mass_to_mz(mz + modified_mass, charge), abundance)
+                          for mz, abundance in isotopic]
 
     # 合并接近的峰
     merged_peaks = merge_close_mz(mz_abundance_pairs, threshold=0.01)
@@ -143,24 +122,33 @@ def calc_isotopic_mz(composition, radiolabelled_carbon_probs,
     return merged_peaks
 
 
-def calc_isotopic_mz_ref(composition, mass_data, abundance_threshold, charge):
+def calc_isotopic_mz_ref(composition, abundance_threshold):
     # 根据compositon，获得所有门槛大于abundance_threshold的composition
-    distribution = mass.mass.isotopologues(
-        composition=composition, mass_data=mass_data,
-        overall_threshold=abundance_threshold)
 
-    tot_isotopic = []
-    # 根据distribution的每个comp计算出质荷比
-    for comp in distribution:
-        tot_isotopic.append(comp.mass(charge=charge))
+    formula = composition_to_formula(composition)
 
-    return tot_isotopic
+    iso = IsoSpecPy.IsoTotalProb(formula=formula,
+                                 prob_to_cover=abundance_threshold,
+                                 get_confs=False)
+
+    # distribution = mass.mass.isotopologues(
+    #     composition=composition,
+    #     overall_threshold=abundance_threshold,
+    #     report_abundance=True
+    # )
+    #
+    # tot_isotopic = []
+    # # 根据distribution的每个comp计算出质荷比
+    # for (comp, abundance) in distribution:
+    #     tot_isotopic.append({comp.mass(), abundance})
+    #
+    return iso
 
 
 # 会返回不同丰度对应的同位素峰簇
 def calc_peptide_isotopic_mass(sequence, modification,
                                charge, abundance_threshold,
-                               heavy_step, modification_composition):
+                               modification_composition):
     """
         计算出一个序列的所有同位素质量
         按照给定的同位素分布
@@ -170,45 +158,30 @@ def calc_peptide_isotopic_mass(sequence, modification,
 
     # composition 添加 修饰的组成成分
     composition += modification_composition
-    # 每个于元素的同位素分布字典
-    mass_data = copy.deepcopy(mass.nist_mass)
 
-    # 取出c12和c13的丰度
-    c12_mass, c12_abundance = mass_data['C'][12]
-    c13_mass, c13_abundance = mass_data['C'][13]
-
-    # NOTE: 定义初始枚举是0.5开始
-    c12_abundance = 0.5
-    c13_abundance = 0.5
-
-    # 定义丰度
-    normal_carbon_probs = PeriodicTbl.symbol_to_probs["C"]
-    normal_carbon_probs = (c12_abundance, c13_abundance)
-
-    # NOTE: 不需要计算base了
-    # logging.info(base_isotopic)
+    # 轻标母离子同位素分布
+    base_iso = calc_isotopic_mz_ref(
+        composition, abundance_threshold=abundance_threshold)
 
     # 记录这个C13_abundance对应的所有同位素峰
     result = {}
 
-    while c12_abundance > 0.0002:
-        # 步长和最后一次取min，防止c12减少到最小，由于库不能是0，所以这里设置0.00001
-        delta = min(heavy_step, c12_abundance - 0.00001)
+    modified_mass = 0.0
+    # 遍历肽段序列中的每个氨基酸
+    for amino_acid in sequence:
+        if amino_acid == 'K':  # 赖氨酸重标 6.020132 C(-6)13C(6)
+            modified_mass += 6.020132
+        elif amino_acid == 'R':  # 精氨酸重标 10.008275  C(-6)N(-4)13C(6)15N(4)
+            modified_mass += 10.008275
 
-        # c12 丰度减少delta，c13 丰度增加delta
-        c12_abundance -= delta
-        c13_abundance += delta
+    # 存储c13_abundance 对应的所有同位素峰簇的m/z
+    p_counts = sequence.count('P')
+    for i in range(0, p_counts + 1):
 
-        # NOTE: 重新设置丰度
-        # 修改为使用IsoSpecPy 库后，下面的mass_data 就没有用了
-        mass_data['C'][12] = (c12_mass, c12_abundance)
-        mass_data['C'][13] = (c13_mass, c13_abundance)
+        result[i] = calc_isotopic_mz(base_iso, charge, modified_mass)
 
-        normal_carbon_probs = (c12_abundance, c13_abundance)
-
-        # 存储c13_abundance 对应的所有同位素峰簇的m/z
-        result[c13_abundance] = calc_isotopic_mz(
-            composition, normal_carbon_probs, abundance_threshold, charge)
+        # p进行了重标
+        modified_mass += 6.013813
 
     return result
 

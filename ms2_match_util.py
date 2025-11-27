@@ -11,14 +11,14 @@ def extract_experimental_peaks(mz_array, intensity_array, theo_ions, tol_ppm=20)
     matched_mass_shift = []
     protonmass = 1.00727646677  # mass.calculate_mass(formula='H+')
 
-    for ion_type, ion_number, (neutral_mass, light_mass) in theo_ions:
+    for ion_type, ion_number, neutral_mass, ishave in theo_ions:
         for z in range(1, 3):
             theo_mz = (neutral_mass + z * protonmass) / z
 
             delta = theo_mz * tol_ppm * 1e-6
 
             idx = np.where(np.abs(mz_array - theo_mz) <= delta)[0]
-            if len(idx) > 0:
+            if len(idx) > 0 and ishave:
                 best_idx = idx[np.argmax(intensity_array[idx])]
 
                 extracted_intensities.append(
@@ -43,7 +43,7 @@ def extract_experimental_peaks_plot(mz_array, intensity_array, mass_mz, theo_ion
 
     matched_light_mz = []
     matched_light_intensity = []
-    for ion_type, ion_number, (neutral_mass, light_mass) in theo_ions:
+    for ion_type, ion_number, neutral_mass, ishave in theo_ions:
         for z in range(1, 3):
             theo_mz = (neutral_mass + z * protonmass) / z
 
@@ -54,8 +54,8 @@ def extract_experimental_peaks_plot(mz_array, intensity_array, mass_mz, theo_ion
                 best_idx = idx[np.argmax(intensity_array[idx])]
 
                 if intensity_array[best_idx] > 0:
-                    matched_light_mz.append(
-                        mz_array[best_idx] - light_mass / z)
+                    # matched_light_mz.append(
+                    #     mz_array[best_idx] - light_mass / z)
                     matched_light_intensity.append(
                         intensity_array[best_idx])
 
@@ -167,7 +167,8 @@ def match_ms2_pattern(light_theo_ions, theo_ions, light_spec_array,
     best_light_match_len = len(matched_mass_shift)
 
     if len(matched_mass_shift) < 4:
-        return best_score, (best_spec_id, None, None, best_light_match_len, best_heavy_match_len)
+        return best_score, (best_spec_id, None, None,
+                            best_light_match_len, best_heavy_match_len)
 
     light_intensity_norm = i2_normalize(np.array(light_match_intensity))
 
@@ -229,4 +230,5 @@ def match_ms2_pattern(light_theo_ions, theo_ions, light_spec_array,
         # 重标进行画图
         # plot_matched_spectrum(*candidate_array[best_spec_id], exp_intensity)
 
-    return best_score, (best_spec_id, light_mz, light_inten, best_light_match_len, best_heavy_match_len)
+    return best_score, (best_spec_id, light_mz, light_inten,
+                        best_light_match_len, best_heavy_match_len)

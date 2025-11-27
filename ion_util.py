@@ -4,7 +4,7 @@ import copy
 import logging
 
 
-def parse_mods(mod_string, modification_map, mass_data):
+def parse_mods(mod_string, modification_map):
     """解析修饰字符串为位置:质量字典"""
     mod_dict = {}
     if pd.isna(mod_string):
@@ -15,17 +15,7 @@ def parse_mods(mod_string, modification_map, mass_data):
             pos = int(pos_str)
             # 修饰质量从 mod_parser 查表
 
-            mass_shift = 0
-            # NOTE: 一共就这三种，手动添加上即可
-            if mod_name == "Acetyl[ProteinN-term]":
-                composition, _ = mass.most_probable_isotopic_composition(
-                    formula="H2C2O1", mass_data=mass_data)
-            elif mod_name == "Carbamidomethyl[C]":
-                composition = mass.Composition(formula="H3C2N1O1")
-            elif mod_name == "Oxidation[M]":
-                composition = mass.Composition(formula="O1")
-            else:
-                composition = modification_map[mod_name]
+            composition = modification_map[mod_name]
 
             mod_dict.setdefault(pos, mass.Composition(formula=""))
             mod_dict[pos] += composition
@@ -34,32 +24,32 @@ def parse_mods(mod_string, modification_map, mass_data):
     return mod_dict
 
 
-def light_mass_calc(comp):
-    return comp['C[13]'] * 1.003355
+def silac_add(seq):
+    ans = 0
+
+    for amino_acid in seq:
+        if amino_acid == 'K':  # 赖氨酸 6.020132 C(-6)13C(6)
+            ans += 6.020132
+        elif amino_acid == 'R':  # 精氨酸 10.008275  C(-6)N(-4)13C(6)15N(4)
+            ans += 10.008275
+
+    return ans
 
 
-def calc_b_y_ions(sequence: str, mod_string: str, modification_map, best_abundance: float, charge):
+def calc_b_y_ions(
+    sequence: str,
+    mod_string: str,
+    modification_map,
+    best_abundance: int,
+    charge,
+    is_light: bool,
+):
     """返回两个列表：b_ions, y_ions"""
 
     h2o_mass = 18.0105646837  # mass.calculate_mass(formula='H2O')
-    protonmass = 1.00727646677
-    # 设置好 mass_data
-    mass_data = copy.deepcopy(mass.nist_mass)
-
-    # 取出c12和c13的丰度
-    c12_mass, c12_abundance = mass_data['C'][12]
-    c13_mass, c13_abundance = mass_data['C'][13]
-
-    # 修改丰度，设置C13丰度是之前计算好的最好丰度
-    c12_abundance = (c12_abundance + c13_abundance - best_abundance)
-    c13_abundance = best_abundance
-
-    # mass_data['C'][0] = c12_mass * c12_abundance + c13_mass * c13_abundance
-    mass_data['C'][12] = (c12_mass, c12_abundance)
-    mass_data['C'][13] = (c13_mass, c13_abundance)
 
     # 进行解析修饰，其中只有Acetyl修饰需要考虑丰度
-    mods = parse_mods(mod_string, modification_map, mass_data=mass_data)
+    mods = parse_mods(mod_string, modification_map)
 
     b_ions = []
     y_ions = []
@@ -68,29 +58,46 @@ def calc_b_y_ions(sequence: str, mod_string: str, modification_map, best_abundan
     # 遍历所有长度，得到所有b,y离子
     for i in range(1, n):
         # 先获得b离子的最可能的同位素composition
-        b_composition, _ = mass.most_probable_isotopic_composition(
-            sequence=sequence[0:i], mass_data=mass_data)
+        b_composition = mass.Composition(sequence[0:i])
         # b_mass = mass.fast_mass(sequence[0:i], ion_type='b')
         for pos in range(1, i + 1):
             if pos in mods:
                 b_composition += mods[pos]
 
         b_mass = b_composition.mass() - h2o_mass
-        b_light_mass = light_mass_calc(b_composition)
-        b_ions.append((b_mass, b_light_mass))  # b 离子加质子
+
+        if not is_light:
+            b_mass += silac_add(sequence[0:i])
+
+        p_count = sequence[0:i].count('P')
+        b_ions.append(("b", i, b_mass, True))  # b 离子加质子
+        for i in range(0, p_count):
+            b_mass += 6.013813
+            if best_abundance > i:
+                b_ions.append(("b", i, b_mass, True))  # b 离子加质子
+            else:
+                b_ions.append(("b", i, b_mass, False))  # b 离子加质子
 
         # 获得 y 离子最可能的同位素 composition
-        y_composition, _ = mass.most_probable_isotopic_composition(
-            sequence=sequence[-i:], mass_data=mass_data)
+        y_composition = mass.Composition(sequence[-i:])
         # y_mass = mass.fast_mass(sequence[-i:], ion_type='y')
         for pos in range(n-i+1, n+1):
             if pos in mods:
                 y_composition += mods[pos]
 
         y_mass = y_composition.mass()
-        y_light_mass = light_mass_calc(y_composition)
-        y_ions.append((y_mass, y_light_mass))
 
-    b_ans = [("b", i+1, mass) for i, mass in enumerate(b_ions)]
-    y_ans = [("y", i+1, mass) for i, mass in enumerate(y_ions)]
-    return b_ans, y_ans
+        if not is_light:
+            y_mass += silac_add(sequence[0:i])
+
+        p_count = sequence[-i:].count('P')
+        y_ions.append(("y", i, y_mass, True))
+        for i in range(0, p_count):
+            y_mass += 6.013813
+
+            if best_abundance > i:
+                y_ions.append(("y", i, y_mass, True))
+            else:
+                y_ions.append(("y", i, y_mass, False))
+
+    return b_ions, y_ions

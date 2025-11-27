@@ -42,44 +42,53 @@ def multiprocess_row(row, mz_array, intensity_array,
     # 进行处理，获得丰度对应的同位素峰簇
     all_abundance_isotopic = spec_util.calc_peptide_isotopic_mass(
         sequence, modification, charge, abundance_threshold,
-        heavy_step, modification_composition)
+        modification_composition)
 
     # 进行母离子谱图匹配
     # NOTE:　这里的实现有问题。现在强度打分占比太高
     # 之后需要优化打分占比问题
-    best_abundance, ms1_cos_score = spec_match_util.match_isotopic_pattern(
+    abundance_result = spec_match_util.match_isotopic_pattern(
         mz_array, intensity_array, all_abundance_isotopic, tol_ppm=tol_ppm)
 
     # logging.info("C13重标丰度{}".format(best_abundance))
 
-    # 记录最好的丰度
-    row["best_abundance"] = best_abundance
-    row["ms1_cos"] = ms1_cos_score
+    pre_score = None
 
-    # 进行字离子匹配
-    # TODO: 先说一个思想,就是对于当前这个肽段,找到保留时间接近的谱图
-    # 然后进行子离子匹配
-    # 对子离子进行打分，找到打分最好的一个
-    # 对 near_spec 进行匹配
+    for (tot_abundance, tot_ms1_score, tot_ms1_cosine) in abundance_result:
+        # 进行字离子匹配
+        # TODO: 先说一个思想,就是对于当前这个肽段,找到保留时间接近的谱图
+        # 然后进行子离子匹配
+        # 对子离子进行打分，找到打分最好的一个
+        # 对 near_spec 进行匹配
 
-    # 获得当前丰度下b,y离子
-    b_ions, y_ions = ion_util.calc_b_y_ions(
-        sequence, modification, modification_map, best_abundance, charge)
+        # 获得当前丰度下b,y离子
+        b_ions, y_ions = ion_util.calc_b_y_ions(
+            sequence, modification, modification_map,
+            tot_abundance, charge, False)
 
-    light_b_ions, light_y_ions = ion_util.calc_b_y_ions(
-        sequence, modification, modification_map, 0.0127, charge)
+        # 获得轻标的信息
+        light_b_ions, light_y_ions = ion_util.calc_b_y_ions(
+            sequence, modification, modification_map,
+            0, charge, True)
 
-    total_score, spec_info = ms2_match_util.match_ms2_pattern(
-        light_b_ions + light_y_ions, b_ions + y_ions,
-        light_spec_array, candidate_array, tol_ppm)
+        total_score, spec_info = ms2_match_util.match_ms2_pattern(
+            light_b_ions + light_y_ions, b_ions + y_ions,
+            light_spec_array, candidate_array, tol_ppm)
 
-    row["heavy_spec_id"] = spec_info[0]
-    row["ms2_cos_score"] = total_score
+        if pre_score is None or total_score > pre_score:
+            # 记录结果信息
+            row["P_heavy_num"] = tot_abundance
+            row["ms1_score"] = tot_ms1_score
+            row["ms1_cos"] = tot_ms1_cosine
 
-    row['light_match_len'] = spec_info[3]
-    row['heavy_match_len'] = spec_info[4]
+            row["heavy_spec_id"] = spec_info[0]
+            row["ms2_cos_score"] = total_score
 
-    # logging.info(row)
+            row['light_match_len'] = spec_info[3]
+            row['heavy_match_len'] = spec_info[4]
+
+            pre_score = total_score
+
     return row
 
 
@@ -97,20 +106,6 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
     # 筛选出轻标的行
     df = spec_util.filter_label_light(df)
 
-    for _, row in df.iterrows():
-        filename = row['File_Name']
-        modification = row['Modification']
-
-        # 跳过处理，跳过不支持的修饰
-        if spec_util.check_modify(modification, modificationParser):
-            continue
-
-        # 从文件名中获得谱图号和谱图文件名
-        spec_filename, ms2id = spec_util.pFind_Filtered_FileName_to_scanid_filename(
-            filename)
-
-        spec_cache.add_light_ms2_spec(ms2id, spec_filename)
-
     # 处理checkPoint
     if os.path.exists(check_point_file):
         with open(check_point_file, 'rb') as f:
@@ -125,7 +120,7 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
     )
 
     # 设置每多少个结点保存一次
-    check_point_save_every = 5000
+    check_point_save_every = 200000
     check_point_count = 0
 
     # NOTE: 这里开始，进行多进程优化
@@ -145,12 +140,12 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
         # 遍历每一行数据，提取序列、母离子质量和修饰，进行计算
         for _, row in df.iterrows():
             filename = row['File_Name']
-            sequence = row['Sequence']
             modification = row['Modification']
+            sequence = row['Sequence']
             charge = row['Charge']
 
             # NOTE: 由于本地没有存储全部文件，所以在本地运行是需要加上过滤条件
-            # if not filename.startswith("LUMOS2_20220701_XP_ZY_MC2_155_Mix_1_F1_R1"):
+            # if not filename.startswith("LUMOS2_20230109_XP_DJL_1."):
             #     continue
 
             # 计算出当前row对应的唯一id，如果出现过就不进行处理
@@ -172,14 +167,6 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
                                 advance=1)
                 continue
 
-            # 从文件名中获得谱图号和谱图文件名
-            spec_filename, ms2id = spec_util.pFind_Filtered_FileName_to_scanid_filename(
-                filename)
-
-            # 获得这个对应的ms1谱图
-            ms1_id, spec = spec_cache.get_ms1spectrum_by_ms2scan_id(
-                ms2id, spec_filename)
-
             # 计算出修饰的成分
             modification_composition = spec_util.modification_to_compositon(
                 modification, modificationParser)
@@ -188,21 +175,23 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
             modification_map = spec_util.modification_to_compositon_map(
                 modification, modificationParser)
 
+            # 从文件名中获得谱图号和谱图文件名
+            spec_filename, ms2id = (
+                spec_util.pFind_Filtered_FileName_to_scanid_filename(filename))
+
+            # 获得这个对应的ms1谱图
+            ms1_id, spec = spec_cache.get_ms1spectrum_by_ms2scan_id(
+                ms2id, spec_filename)
+
             # 根据上面获得的spec谱图和 all_abundance_isotopic 进行 谱图match
             mz_array = spec['m/z array']
             intensity_array = spec['intensity array']
-
-            # 获得全部成分
-            all_composition = mass.Composition(
-                sequence) + modification_composition
-
-            _, c_increase = spec_util.composition_to_formula(all_composition)
 
             # 获得相邻的扫描
             target_spec, near_spec = spec_cache.get_spectra_near_scan_id(
                 scan_id=int(ms2id),
                 file_name=spec_filename,
-                c_increase=c_increase/charge,
+                c_increase=150,
                 mz_rol=mass_rol,
                 window=retent_time_rol)
 
@@ -249,8 +238,8 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
                 filename = row['File_Name']
 
                 # 获得存储的文件名
-                spec_filename, ms2id = spec_util.pFind_Filtered_FileName_to_scanid_filename(
-                    filename)
+                # spec_filename, ms2id = spec_util.pFind_Filtered_FileName_to_scanid_filename(
+                #     filename)
 
                 # spec_id = row['Scan_No']
                 #

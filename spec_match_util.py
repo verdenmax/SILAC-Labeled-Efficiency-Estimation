@@ -22,6 +22,8 @@ def extract_experimental_peaks(mz_array, intensity_array, theo_array,
     extracted_intensities = []
     matched_peaks = 0
 
+    ppm_errors = []
+
     for mz, abundance in theo_array:
         delta = mz * tol_ppm * 1e-6
         idx = np.where(np.abs(mz_array - mz) <= delta)[0]
@@ -29,12 +31,65 @@ def extract_experimental_peaks(mz_array, intensity_array, theo_array,
             best_idx = idx[np.argmax(intensity_array[idx])]
             extracted_intensities.append(intensity_array[best_idx])
 
+            # 计算ppm误差
+            ppm_error = abs((mz_array[best_idx] - mz) / mz * 1e6)
+            ppm_errors.append(ppm_error)
+
             if intensity_array[best_idx] > 0:
                 matched_peaks += 1
         else:
             extracted_intensities.append(0.0)
+            ppm_errors.append(tol_ppm * 2)  # 如果没有匹配，给一个较大的误差值
 
-    return np.array(extracted_intensities), matched_peaks
+    # 计算平均ppm误差（只考虑匹配的峰）
+    matched_ppm_errors = [err for err, intensity in zip(
+        ppm_errors, extracted_intensities) if intensity > 0]
+    avg_ppm_error = np.mean(
+        matched_ppm_errors) if matched_ppm_errors else tol_ppm * 2
+
+    return np.array(extracted_intensities), matched_peaks, avg_ppm_error, ppm_errors
+
+
+def filter_top_unique_abundance(all_abundance_score, top_n=5, abundance_threshold=0.03):
+    """
+    根据total_score排序后选择前top_n个，并去除c13_abundance接近的重复项
+
+    参数:
+    all_abundance_score: 包含(c13_abundance, total_score, shape_score)的列表
+    top_n: 需要保留的最高分数量
+    abundance_threshold: c13_abundance接近的阈值
+
+    返回:
+    过滤后的列表
+    """
+    # 1. 根据total_score降序排序
+    sorted_list = sorted(all_abundance_score, key=lambda x: x[1], reverse=True)
+
+    # 2. 初始化结果列表和已选中的abundance集合
+    result = []
+    selected_abundances = []
+
+    # 3. 遍历排序后的列表
+    for item in sorted_list:
+        c13_abundance, total_score, shape_score = item
+
+        # 检查当前abundance是否与已选中的abundance接近
+        is_close = False
+        for selected_abundance in selected_abundances:
+            if abs(c13_abundance - selected_abundance) <= abundance_threshold:
+                is_close = True
+                break
+
+        # 如果不接近，则添加到结果中
+        if not is_close:
+            result.append(item)
+            selected_abundances.append(c13_abundance)
+
+            # 如果已经收集到足够的数量，则停止
+            if len(result) >= top_n:
+                break
+
+    return result
 
 
 def cosine_similarity(a, b):
@@ -147,10 +202,6 @@ def match_isotopic_pattern(mz_array, intensity_array,
     主函数：对所有的理论同位素分布做匹配，返回最佳匹配结果
     """
 
-    best_c13 = 0.5
-    best_score = -np.inf
-    best_shape_score = 0
-
     # 计算整个谱图的总强度作为参考
     total_spectrum_intensity = np.sum(intensity_array)
     # NOTE: 不需要记录base
@@ -158,12 +209,15 @@ def match_isotopic_pattern(mz_array, intensity_array,
     # 不同丰度的分数，利用这个丰度分数来进行画图
     all_abundance_score = []
 
+    all_abundance_score.append((0, -np.inf, 0))
+
     # plot_matched_spectrum(mz_array, intensity_array, base_intensity)
     for c13_abundance, theo_array in all_abundance_isotopic.items():
         # 提取实验峰
-        exp_intensity, matched_peaks = extract_experimental_peaks(
-            mz_array, intensity_array, theo_array,
-            tol_ppm=tol_ppm)
+        exp_intensity, matched_peaks, avg_ppm_error, ppm_errors = (
+            extract_experimental_peaks(
+                mz_array, intensity_array, theo_array,
+                tol_ppm=tol_ppm))
 
         # 计算绝对强度相似性(比较总强度)
         exp_total_intensity = np.sum(exp_intensity)
@@ -189,6 +243,10 @@ def match_isotopic_pattern(mz_array, intensity_array,
         # 计算匹配峰比例分数
         peak_ratio = matched_peaks / len(theo_array)
 
+        # 计算误差分数 - 误差越小分数越高
+        # 将ppm误差转换为0-1的分数，误差为0时得1分，误差为tol_ppm时得0.5分
+        error_score = max(0, 1 - (avg_ppm_error / (tol_ppm * 2)))
+
         # logging.info(
         #     "打分: shape_score: {} intensity_score: {} peak_ratio: {}".format(
         #         shape_score, intensity_score, peak_ratio))
@@ -196,10 +254,14 @@ def match_isotopic_pattern(mz_array, intensity_array,
         # 计算相对强度分数（匹配峰总强度占整个谱图的比例）
         relative_intensity = exp_total_intensity / total_spectrum_intensity
 
-        # 综合打分：形状相似性（40%权重） + 强度分数（40%权重） + 匹配峰比例（20%权重）
+        # 综合打分：形状相似性（40%权重） + 强度分数（30%权重） + 匹配峰比例（20%权重）+ error_score(10%)
         total_score = (0.4 * shape_score +
-                       0.4 * intensity_score +
-                       0.2 * peak_ratio)
+                       0.3 * intensity_score +
+                       0.2 * peak_ratio +
+                       0.1 * error_score)
+
+        # logging.info(
+        #     f"total_score : {total_score}, shape_score :{shape_score},intensity_score :{intensity_score} , peak_ratio: {peak_ratio}, error_score:{error_score}")
 
         # 添加相对强度作为额外考量（不直接计入总分）
         if relative_intensity > 0.1:  # 如果匹配峰强度足够显著
@@ -208,13 +270,9 @@ def match_isotopic_pattern(mz_array, intensity_array,
             total_score *= 0.8
 
         all_abundance_score.append((c13_abundance, total_score, shape_score))
-        # 更新最佳匹配
-        if total_score > best_score:
-            best_score = total_score
-            best_c13 = c13_abundance
-            best_shape_score = shape_score
 
     # NOTE: 画图
     # plot_abundance_scores(all_abundance_score)
 
-    return best_c13, best_shape_score
+    result_abundance = filter_top_unique_abundance(all_abundance_score)
+    return result_abundance
