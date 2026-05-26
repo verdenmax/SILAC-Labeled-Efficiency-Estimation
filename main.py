@@ -31,7 +31,7 @@ import ms2_match_util
 def multiprocess_row(row, mz_array, intensity_array,
                      modification_map,
                      abundance_threshold,
-                     heavy_step, modification_composition,
+                     modification_composition,
                      light_spec_array,
                      candidate_array, tol_ppm
                      ):
@@ -93,7 +93,7 @@ def multiprocess_row(row, mz_array, intensity_array,
 
 
 def handle_peptide(pfind_filered_path, abundance_threshold,
-                   heavy_step, modificationParser,
+                   modificationParser,
                    spec_cache, check_point_file,
                    retent_time_rol, mass_rol,
                    tol_ppm
@@ -105,6 +105,15 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
 
     # 筛选出轻标的行
     df = spec_util.filter_label_light(df)
+
+    # 把所有轻标 ms2 scan_id 注册到 spec_cache，
+    # 这样 get_spectra_near_scan_id 才能真正跳过其他轻标 ms2 谱图，
+    # 避免重标候选里混入其他轻标 PSM。
+    for _, row in df.iterrows():
+        spec_filename, ms2id = (
+            spec_util.pFind_Filtered_FileName_to_scanid_filename(
+                row['File_Name']))
+        spec_cache.add_light_ms2_spec(ms2id, spec_filename)
 
     # 处理checkPoint
     if os.path.exists(check_point_file):
@@ -183,15 +192,42 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
             ms1_id, spec = spec_cache.get_ms1spectrum_by_ms2scan_id(
                 ms2id, spec_filename)
 
+            # 数据异常时跳过本行，避免下面 spec['m/z array'] 崩溃
+            if spec is None:
+                logging.warning(
+                    "找不到 {} scan={} 对应的 ms1 谱图，跳过该 PSM".format(
+                        spec_filename, ms2id))
+                progress.update(rich_task_progress, advance=1)
+                continue
+
             # 根据上面获得的spec谱图和 all_abundance_isotopic 进行 谱图match
             mz_array = spec['m/z array']
             intensity_array = spec['intensity array']
+
+            # 计算 SILAC 重标后母离子 m/z 相对轻标的最大可能偏移：
+            #   Δmz_max = (n_K*6.020132 + n_R*10.008275 + n_P*6.013813) / charge
+            # 旧代码写死了 150 m/z 的窗口，对一般肽段（K+R=1, charge=2~3）
+            # 而言比真实上限宽 30~50 倍，会把大量与目标无关的高 m/z MS2 谱
+            # 混进候选并参与 cosine，导致选错重标谱.
+            n_K = sequence.count('K')
+            n_R = sequence.count('R')
+            n_P = sequence.count('P')
+            try:
+                charge_int = int(charge)
+            except (TypeError, ValueError):
+                charge_int = 1
+            charge_int = max(charge_int, 1)
+            max_shift_mz = (
+                n_K * 6.020132 + n_R * 10.008275 + n_P * 6.013813
+            ) / charge_int
+            # 再留 0.5 m/z 余量覆盖单同位素偏移与仪器误差
+            c_increase = max_shift_mz + 0.5
 
             # 获得相邻的扫描
             target_spec, near_spec = spec_cache.get_spectra_near_scan_id(
                 scan_id=int(ms2id),
                 file_name=spec_filename,
-                c_increase=150,
+                c_increase=c_increase,
                 mz_rol=mass_rol,
                 window=retent_time_rol)
 
@@ -219,7 +255,7 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
             multiprocess_tasks.append((row, mz_array, intensity_array,
                                        modification_map,
                                        abundance_threshold,
-                                       heavy_step, modification_composition,
+                                       modification_composition,
                                        light_spec_array, candidate_array,
                                        tol_ppm
                                        ))
@@ -303,8 +339,6 @@ def main():
     # 丰度的门槛 abundance_threshold
     abundance_threshold = config.getfloat(
         'config', 'abundance_threshold', fallback=0.01)
-    heavy_step = config.getfloat(
-        'config', 'heavy_step', fallback=0.005)
 
     # 持久化数据，保存中间结果
     check_point_file = config['config']['check_point_file']
@@ -319,7 +353,7 @@ def main():
 
     # 进行处理肽段
     results_df = handle_peptide(pfind_filered_path, abundance_threshold,
-                                heavy_step, modificationParser,
+                                modificationParser,
                                 spec_cache, check_point_file,
                                 retent_time_rol, mass_rol,
                                 tol_ppm

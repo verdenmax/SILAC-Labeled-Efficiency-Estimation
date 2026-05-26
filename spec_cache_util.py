@@ -120,13 +120,19 @@ class SpectrumCache:
         return self.ms2scanid_to_spec.get(file_name, {}).get(int(scan_id))
 
     def add_light_ms2_spec(self, scan_id, file_name):
+        # 若 spec_cache 没加载该文件（本地子集运行场景），直接忽略
+        if file_name not in self.light_ms2id:
+            return
         self.light_ms2id[file_name].add(int(scan_id))
 
     def get_ms1spectrum_by_ms2scan_id(self, scan_id, file_name):
         # 先获得ms1_id，然后获得spec
         # NOTE: 注意，从{}中查询时，id需要是int
-        ms1_id = self.ms2id_to_ms1id.get(file_name, {}).get(int(scan_id), 1)
-        return ms1_id, self.ms1scanid_to_spec.get(file_name, {}).get(int(ms1_id))
+        ms1_id = self.ms2id_to_ms1id.get(file_name, {}).get(int(scan_id))
+        if ms1_id is None:
+            return None, None
+        return ms1_id, self.ms1scanid_to_spec.get(file_name, {}).get(
+            int(ms1_id))
 
     def get_spectra_near_scan_id(self, scan_id, file_name, c_increase, mz_rol=20, window=0.2):
         """

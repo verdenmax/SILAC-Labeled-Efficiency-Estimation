@@ -1,7 +1,5 @@
 from pyteomics import mass
 import pandas as pd
-import copy
-import logging
 
 
 def parse_mods(mod_string, modification_map):
@@ -10,17 +8,18 @@ def parse_mods(mod_string, modification_map):
     if pd.isna(mod_string):
         return mod_dict
     for mod in mod_string.strip(";").split(";"):
-        try:
-            pos_str, mod_name = mod.split(",", 1)
-            pos = int(pos_str)
-            # 修饰质量从 mod_parser 查表
-
-            composition = modification_map[mod_name]
-
-            mod_dict.setdefault(pos, mass.Composition(formula=""))
-            mod_dict[pos] += composition
-        except Exception:
+        if not mod:
             continue
+        pos_str, _mod_name = mod.split(",", 1)
+        pos = int(pos_str)
+        # modification_map 由 spec_util.modification_to_compositon_map 生成，
+        # key 是完整的 "pos,mod_name" 字符串，因此这里也用完整字符串查找
+        if mod not in modification_map:
+            raise KeyError(
+                f"未在 modification_map 中找到修饰 {mod!r}，"
+                "请确认 modification 文件已正确加载")
+        mod_dict.setdefault(pos, mass.Composition(formula=""))
+        mod_dict[pos] += modification_map[mod]
     return mod_dict
 
 
@@ -60,7 +59,9 @@ def calc_b_y_ions(
         # 先获得b离子的最可能的同位素composition
         b_composition = mass.Composition(sequence[0:i])
         # b_mass = mass.fast_mass(sequence[0:i], ion_type='b')
-        for pos in range(1, i + 1):
+        # pos=0 是 N 端修饰（如 Acetyl[ProteinN-term]），所有 b 离子都包含 N 端，
+        # 因此从 0 开始遍历
+        for pos in range(0, i + 1):
             if pos in mods:
                 b_composition += mods[pos]
 
@@ -71,9 +72,9 @@ def calc_b_y_ions(
 
         p_count = sequence[0:i].count('P')
         b_ions.append(("b", i, b_mass, True))  # b 离子加质子
-        for i in range(0, p_count):
+        for j in range(0, p_count):
             b_mass += 6.013813
-            if best_abundance > i:
+            if best_abundance > j:
                 b_ions.append(("b", i, b_mass, True))  # b 离子加质子
             else:
                 b_ions.append(("b", i, b_mass, False))  # b 离子加质子
@@ -81,21 +82,22 @@ def calc_b_y_ions(
         # 获得 y 离子最可能的同位素 composition
         y_composition = mass.Composition(sequence[-i:])
         # y_mass = mass.fast_mass(sequence[-i:], ion_type='y')
-        for pos in range(n-i+1, n+1):
+        # 残基位置 n-i+1..n 在 y_i 范围内；pos = n+1 是 C 端修饰，所有 y 离子都包含 C 端
+        for pos in range(n-i+1, n+2):
             if pos in mods:
                 y_composition += mods[pos]
 
         y_mass = y_composition.mass()
 
         if not is_light:
-            y_mass += silac_add(sequence[0:i])
+            y_mass += silac_add(sequence[-i:])
 
         p_count = sequence[-i:].count('P')
         y_ions.append(("y", i, y_mass, True))
-        for i in range(0, p_count):
+        for j in range(0, p_count):
             y_mass += 6.013813
 
-            if best_abundance > i:
+            if best_abundance > j:
                 y_ions.append(("y", i, y_mass, True))
             else:
                 y_ions.append(("y", i, y_mass, False))

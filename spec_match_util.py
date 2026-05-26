@@ -3,17 +3,6 @@ import logging
 import matplotlib.pyplot as plt
 
 
-def fix_length(arr, target_length):
-    arr = np.asarray(arr)
-    if len(arr) > target_length:
-        return arr[:target_length]  # 截断
-    elif len(arr) < target_length:
-        # 补零
-        return np.pad(arr, (0, target_length - len(arr)), constant_values=0)
-    else:
-        return arr  # 已经是目标长度
-
-
 def extract_experimental_peaks(mz_array, intensity_array, theo_array,
                                tol_ppm=20):
     """
@@ -236,9 +225,12 @@ def match_isotopic_pattern(mz_array, intensity_array,
 
         shape_score = cosine_similarity(exp_norm, theo_norm)
 
-        # 计算强度分数 - 使用对数变换防止大值主导
-        # 添加1避免log(0)问题
-        intensity_score = np.log1p(exp_total_intensity)
+        # 计算相对强度分数：匹配峰总强度 / 整张谱总强度 ∈ [0, 1]
+        # 旧实现用 log1p(exp_total_intensity)，量纲是 14~21，远大于其它 [0,1]
+        # 的分数项，加权后 intensity 一项占 ~90%，导致 shape/peak_ratio/error
+        # 形同虚设。改为相对强度后四项量纲一致，权重才真正生效。
+        relative_intensity = exp_total_intensity / total_spectrum_intensity
+        intensity_score = min(relative_intensity, 1.0)
 
         # 计算匹配峰比例分数
         peak_ratio = matched_peaks / len(theo_array)
@@ -247,27 +239,11 @@ def match_isotopic_pattern(mz_array, intensity_array,
         # 将ppm误差转换为0-1的分数，误差为0时得1分，误差为tol_ppm时得0.5分
         error_score = max(0, 1 - (avg_ppm_error / (tol_ppm * 2)))
 
-        # logging.info(
-        #     "打分: shape_score: {} intensity_score: {} peak_ratio: {}".format(
-        #         shape_score, intensity_score, peak_ratio))
-
-        # 计算相对强度分数（匹配峰总强度占整个谱图的比例）
-        relative_intensity = exp_total_intensity / total_spectrum_intensity
-
         # 综合打分：形状相似性（40%权重） + 强度分数（30%权重） + 匹配峰比例（20%权重）+ error_score(10%)
         total_score = (0.4 * shape_score +
                        0.3 * intensity_score +
                        0.2 * peak_ratio +
                        0.1 * error_score)
-
-        # logging.info(
-        #     f"total_score : {total_score}, shape_score :{shape_score},intensity_score :{intensity_score} , peak_ratio: {peak_ratio}, error_score:{error_score}")
-
-        # 添加相对强度作为额外考量（不直接计入总分）
-        if relative_intensity > 0.1:  # 如果匹配峰强度足够显著
-            total_score *= 1.2
-        elif relative_intensity < 0.01:  # 如果匹配峰强度很弱
-            total_score *= 0.8
 
         all_abundance_score.append((c13_abundance, total_score, shape_score))
 

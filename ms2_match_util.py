@@ -1,14 +1,21 @@
 import numpy as np
-import logging
-import math
 import matplotlib.pyplot as plt
 
 
 def extract_experimental_peaks(mz_array, intensity_array, theo_ions, tol_ppm=20):
-    """ 从实验mz_array和intensity_array中提取与理论m/z相匹配的实验强度 """
+    """从实验mz_array和intensity_array中提取与理论m/z相匹配的实验强度
+
+    返回:
+        extracted_intensities: 每个 (ion, z) 对应的实验强度 (ishave=False 处恒为 0)
+        matched_mass_shift:    实际匹配上的 ppm 误差 (相对 tol_ppm 归一)
+        ishave_mask:           与 extracted_intensities 同长度的布尔列表,
+                               True 表示该位置在该 best_abundance 下应当出现.
+                               调用方据此对齐 light/heavy cosine 的有效位置.
+    """
 
     extracted_intensities = []
     matched_mass_shift = []
+    ishave_mask = []
     protonmass = 1.00727646677  # mass.calculate_mass(formula='H+')
 
     for ion_type, ion_number, neutral_mass, ishave in theo_ions:
@@ -28,8 +35,9 @@ def extract_experimental_peaks(mz_array, intensity_array, theo_ions, tol_ppm=20)
                     / tol_ppm)
             else:
                 extracted_intensities.append(0)
+            ishave_mask.append(bool(ishave))
 
-    return extracted_intensities, matched_mass_shift
+    return extracted_intensities, matched_mass_shift, ishave_mask
 
 
 def extract_experimental_peaks_plot(mz_array, intensity_array, mass_mz, theo_ions,
@@ -105,18 +113,6 @@ def plot_matched_spectrum(mz_array, intensity_array, mass_mz, matches,
     plt.show()
 
 
-# 计算BM25 打分
-def bm25_calc(norm_intensity, matched_mass_shift, param_K):
-    score = 0
-
-    for intensity, mass_error in zip(norm_intensity, matched_mass_shift):
-        # logging.info("--> {} {}".format(intensity, math.cos(mass_error)))
-        score += ((intensity * (param_K + 1)) /
-                  (intensity + param_K)) * math.cos(mass_error)
-
-    return score
-
-
 def cosine_similarity(a, b):
     dot_product = np.sum(a * b)
     norm_a = np.sqrt(np.sum(a**2))
@@ -161,8 +157,9 @@ def match_ms2_pattern(light_theo_ions, theo_ions, light_spec_array,
 
     (light_mz_array, light_intensity_array, light_exp_mz) = light_spec_array
 
-    light_match_intensity, matched_mass_shift = extract_experimental_peaks(
-        light_mz_array, light_intensity_array, light_theo_ions)
+    light_match_intensity, matched_mass_shift, light_mask = (
+        extract_experimental_peaks(
+            light_mz_array, light_intensity_array, light_theo_ions))
 
     best_light_match_len = len(matched_mass_shift)
 
@@ -170,37 +167,30 @@ def match_ms2_pattern(light_theo_ions, theo_ions, light_spec_array,
         return best_score, (best_spec_id, None, None,
                             best_light_match_len, best_heavy_match_len)
 
-    light_intensity_norm = i2_normalize(np.array(light_match_intensity))
+    light_match_arr = np.array(light_match_intensity, dtype=float)
+    light_mask_arr = np.array(light_mask, dtype=bool)
 
     for spec_id, (mz_array, intensity_array, exp_mz) in candidate_array.items():
         # 提取实验峰
-        exp_intensity, matched_mass_shift = extract_experimental_peaks(
+        exp_intensity, matched_mass_shift, heavy_mask = extract_experimental_peaks(
             mz_array, intensity_array, theo_ions,
             tol_ppm=tol_ppm)
 
-        # if len(matched_mass_shift) < 4:
-        #     continue
+        # 按 ion identity 对齐: 只保留两侧都 ishave=True 的位置进入 cosine.
+        # 否则 light 端永远为 0、heavy 端非零的位置会让 heavy 分母虚高,
+        # 把在 P 重标 m/z 附近有强信号的真重标候选反而压分.
+        heavy_mask_arr = np.array(heavy_mask, dtype=bool)
+        valid = light_mask_arr & heavy_mask_arr
+        if not np.any(valid):
+            continue
 
-        # NOTE: 计算BM_25 打分
-        # BM25 打分是对每一个峰来说的
-        # 每一个峰需要参数 mass_errror  这个是实验离子与理论离子质量偏差绝对值
-        # 然后 intensity(p_i) 就是第i根匹配上S的峰的相对强度
-        # 这里由于没有候选肽段，或者说候选肽段长度一致，所以 len(P) = avrg_length
-        # 所以下面是公式
-        # Score(S,P) = \sum 1/mass_error (intensity(p_i) * (K + 1) / (intensity(p_i) + K))
-        # 这里的intensity 是需要计算出强度差的
+        exp_intensity_arr = np.array(exp_intensity, dtype=float)
+        light_vec = light_match_arr[valid]
+        heavy_vec = exp_intensity_arr[valid]
 
-        # # 计算绝对强度相似性(比较总强度)
-        # norm_intensity = np.array(exp_intensity) / np.max(intensity_array)
-        #
-        # # BM25打分
-        # total_score = bm25_calc(
-        #     norm_intensity, matched_mass_shift, param_K)
-
-        # NOTE: 先暂时只使用cos分数，不使用BM25打分
-        exp_intensity_norm = i2_normalize(np.array(exp_intensity))
-        total_score = cosine_similarity(
-            light_intensity_norm, exp_intensity_norm)
+        light_norm = i2_normalize(light_vec)
+        heavy_norm = i2_normalize(heavy_vec)
+        total_score = cosine_similarity(light_norm, heavy_norm)
 
         # 更新最佳匹配
         if total_score > best_score:
@@ -208,27 +198,11 @@ def match_ms2_pattern(light_theo_ions, theo_ions, light_spec_array,
             best_spec_id = spec_id
             best_heavy_match_len = len(matched_mass_shift)
 
-    # exp_intensity, light_mz, light_inten = extract_experimental_peaks_plot(
-    #     light_mz_array, light_intensity_array, 0.0, light_theo_ions, tol_ppm=tol_ppm)
-    # plot_matched_spectrum(
-    #     light_mz_array, light_intensity_array, 0.0, exp_intensity)
-
-    # 对打分最高的进行画图
-    # logging.info(f"最强匹配谱图号：{best_spec_id},  {best_score}")
     if best_spec_id is None:
         light_mz, light_inten = None, None
     else:
-        # 轻标结果和画图
-        # exp_intensity, light_mz, light_inten = extract_experimental_peaks_plot(
-        #     light_mz_array, light_intensity_array, 0.0, light_theo_ions, tol_ppm=tol_ppm)
-        # plot_matched_spectrum(
-        #     light_mz_array, light_intensity_array, 0.0, exp_intensity)
-
         exp_intensity, light_mz, light_inten = extract_experimental_peaks_plot(
             *candidate_array[best_spec_id], theo_ions, tol_ppm=tol_ppm)
-
-        # 重标进行画图
-        # plot_matched_spectrum(*candidate_array[best_spec_id], exp_intensity)
 
     return best_score, (best_spec_id, light_mz, light_inten,
                         best_light_match_len, best_heavy_match_len)
