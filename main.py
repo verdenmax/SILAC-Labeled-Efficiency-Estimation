@@ -220,8 +220,11 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
             max_shift_mz = (
                 n_K * 6.020132 + n_R * 10.008275 + n_P * 6.013813
             ) / charge_int
-            # 再留 0.5 m/z 余量覆盖单同位素偏移与仪器误差
-            c_increase = max_shift_mz + 0.5
+            # 仪器在 SILAC 重标的丰富同位素分布中, 经常选 +1/+2/+3 同位素峰
+            # 作为母离子做隔离窗口, 而非单同位素峰. 13C 同位素间隔 ≈ 1.00335 Da,
+            # 除以 charge 即 m/z 维度的偏移. 此处余量取到 +3 同位素峰,
+            # 保证真重标谱图不会因为仪器选了高同位素峰而被排除在候选窗口外.
+            c_increase = max_shift_mz + 3 * 1.00335 / charge_int
 
             # 获得相邻的扫描
             target_spec, near_spec = spec_cache.get_spectra_near_scan_id(
