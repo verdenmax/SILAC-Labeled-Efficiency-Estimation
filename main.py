@@ -39,6 +39,16 @@ def multiprocess_row(row, mz_array, intensity_array,
     charge = row['Charge']
     modification = row['Modification']
 
+    # 轻标母离子实测 m/z (selected ion m/z, 已除过 charge)
+    light_mz = light_spec_array[2]
+    try:
+        charge_int = int(charge)
+    except (TypeError, ValueError):
+        charge_int = 1
+    charge_int = max(charge_int, 1)
+    # SILAC K/R 全标后整条肽段相对轻标的中性质量增量 → 除 charge 得 m/z 偏移
+    silac_shift_mz = ion_util.silac_add(sequence) / charge_int
+
     # 进行处理，获得丰度对应的同位素峰簇
     all_abundance_isotopic = spec_util.calc_peptide_isotopic_mass(
         sequence, modification, charge, abundance_threshold,
@@ -50,17 +60,10 @@ def multiprocess_row(row, mz_array, intensity_array,
     abundance_result = spec_match_util.match_isotopic_pattern(
         mz_array, intensity_array, all_abundance_isotopic, tol_ppm=tol_ppm)
 
-    # logging.info("C13重标丰度{}".format(best_abundance))
-
-    pre_score = None
+    # 收集每个 abundance 对应的完整候选结果, 最后按 ms2_cos 取 top2
+    all_results = []
 
     for (tot_abundance, tot_ms1_score, tot_ms1_cosine) in abundance_result:
-        # 进行字离子匹配
-        # TODO: 先说一个思想,就是对于当前这个肽段,找到保留时间接近的谱图
-        # 然后进行子离子匹配
-        # 对子离子进行打分，找到打分最好的一个
-        # 对 near_spec 进行匹配
-
         # 获得当前丰度下b,y离子
         b_ions, y_ions = ion_util.calc_b_y_ions(
             sequence, modification, modification_map,
@@ -75,19 +78,58 @@ def multiprocess_row(row, mz_array, intensity_array,
             light_b_ions + light_y_ions, b_ions + y_ions,
             light_spec_array, candidate_array, tol_ppm)
 
-        if pre_score is None or total_score > pre_score:
-            # 记录结果信息
-            row["P_heavy_num"] = tot_abundance
-            row["ms1_score"] = tot_ms1_score
-            row["ms1_cos"] = tot_ms1_cosine
+        heavy_spec_id = spec_info[0]
+        light_match_len = spec_info[3]
+        heavy_match_len = spec_info[4]
 
-            row["heavy_spec_id"] = spec_info[0]
-            row["ms2_cos_score"] = total_score
+        # 理论重标 m/z = 轻标 m/z + SILAC K/R 偏移 + P 重标 × 6.013813 / charge
+        # 以实测轻标 m/z 为基准便于与实测重标 m/z 直接相减 (mz_delta)
+        if light_mz is not None:
+            expected_heavy_mz = (
+                light_mz + silac_shift_mz +
+                tot_abundance * 6.013813 / charge_int
+            )
+        else:
+            expected_heavy_mz = None
 
-            row['light_match_len'] = spec_info[3]
-            row['heavy_match_len'] = spec_info[4]
+        # 实测重标 m/z = 选中谱图的 precursor selected ion m/z
+        if heavy_spec_id is not None and heavy_spec_id in candidate_array:
+            actual_heavy_mz = candidate_array[heavy_spec_id][2]
+        else:
+            actual_heavy_mz = None
 
-            pre_score = total_score
+        if expected_heavy_mz is not None and actual_heavy_mz is not None:
+            mz_delta = actual_heavy_mz - expected_heavy_mz
+        else:
+            mz_delta = None
+
+        all_results.append({
+            'abundance': tot_abundance,
+            'ms1_score': tot_ms1_score,
+            'ms1_cos': tot_ms1_cosine,
+            'ms2_cos': total_score,
+            'heavy_spec_id': heavy_spec_id,
+            'light_match_len': light_match_len,
+            'heavy_match_len': heavy_match_len,
+            'expected_heavy_mz': expected_heavy_mz,
+            'actual_heavy_mz': actual_heavy_mz,
+            'mz_delta': mz_delta,
+        })
+
+    # 按 ms2_cos 降序, 取 top1 / top2
+    all_results.sort(key=lambda r: r['ms2_cos'], reverse=True)
+
+    empty_record = {
+        'abundance': None, 'ms1_score': None, 'ms1_cos': None,
+        'ms2_cos': None, 'heavy_spec_id': None,
+        'light_match_len': None, 'heavy_match_len': None,
+        'expected_heavy_mz': None, 'actual_heavy_mz': None,
+        'mz_delta': None,
+    }
+    for rank in (1, 2):
+        record = all_results[rank - 1] if len(all_results) >= rank else empty_record
+        for key, value in record.items():
+            row[f'top{rank}_{key}'] = value
 
     return row
 
