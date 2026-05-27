@@ -137,6 +137,11 @@ class SpectrumCache:
     def get_spectra_near_scan_id(self, scan_id, file_name, c_increase, mz_rol=20, window=0.2):
         """
         返回扫描号 scan_id 时间前后 window 分钟内的所有谱图列表
+
+        参数:
+            c_increase: 重标相对轻标母离子最大可能 m/z 偏移 (Da, 已经除过 charge)
+            mz_rol:     母离子 m/z 匹配容差 (ppm)
+            window:     保留时间窗口 (min)
         """
         # 先获取目标谱图
         target_spec = self.get_ms2_spec(scan_id, file_name)
@@ -155,8 +160,10 @@ class SpectrumCache:
                          )
 
         # 计算出最小的mz和最大的mz，进行过滤
-        min_mz = target_mz - mz_rol
-        max_mz = target_mz + c_increase + mz_rol
+        # mz_rol 是 ppm，需要换算成 Da
+        mz_tol_da = target_mz * mz_rol * 1e-6
+        min_mz = target_mz - mz_tol_da
+        max_mz = target_mz + c_increase + mz_tol_da
 
         if target_time is None:
             raise ValueError(f"扫描号 {scan_id} 无扫描时间信息")
