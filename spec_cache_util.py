@@ -134,6 +134,12 @@ class SpectrumCache:
         return ms1_id, self.ms1scanid_to_spec.get(file_name, {}).get(
             int(ms1_id))
 
+    # 重标 ms2 距轻标 ms2 在保留时间维度的最小间隔 (单位: min).
+    # pyteomics 的 'scan start time' 默认是分钟, 0.5 min = 30 s.
+    # 太近的两张 ms2 谱基本属同一个 LC 峰内被重复隔离, 一般不会是真重标
+    # (轻/重标在 LC 上有 SILAC 同位素效应造成的轻微 RT 漂移, 但仍属不同峰).
+    MIN_RT_GAP_MIN = 0.5
+
     def get_spectra_near_scan_id(self, scan_id, file_name, c_increase, mz_rol=20, window=0.2):
         """
         返回扫描号 scan_id 时间前后 window 分钟内的所有谱图列表
@@ -145,6 +151,8 @@ class SpectrumCache:
 
         重标母离子 m/z 窗口: [target_mz, target_mz + c_increase].
         重标永远比轻标重 (K/R/P 同位素增重), 因此下限就是轻标 m/z 本身.
+        RT 窗口: MIN_RT_GAP_MIN <= |Δt| <= window (剔除 30 s 内的近邻 ms2).
+        如果 window <= MIN_RT_GAP_MIN, 候选会恒为空, 调用方需保证 window 够大.
         """
         # 先获取目标谱图
         target_spec = self.get_ms2_spec(scan_id, file_name)
@@ -169,6 +177,8 @@ class SpectrumCache:
 
         if target_time is None:
             raise ValueError(f"扫描号 {scan_id} 无扫描时间信息")
+
+        min_rt_gap = self.MIN_RT_GAP_MIN
 
         # 找出所有时间在 target_time ± window 的谱图
         result = []
@@ -198,7 +208,11 @@ class SpectrumCache:
             if tot_charge != target_charge:
                 continue
 
-            if abs(tot_time - target_time) <= window:
+            dt = abs(tot_time - target_time)
+            if dt <= window:
+                # RT 距轻标 < 30 s 的候选剔除 (同一 LC 峰内的重复隔离)
+                if dt < min_rt_gap:
+                    continue
                 if tot_mz >= min_mz and tot_mz <= max_mz:
                     result.append(tot_spec)
             else:
@@ -230,7 +244,10 @@ class SpectrumCache:
             if tot_charge != target_charge:
                 continue
 
-            if abs(tot_time - target_time) <= window:
+            dt = abs(tot_time - target_time)
+            if dt <= window:
+                if dt < min_rt_gap:
+                    continue
                 if tot_mz >= min_mz and tot_mz <= max_mz:
                     result.append(tot_spec)
             else:
