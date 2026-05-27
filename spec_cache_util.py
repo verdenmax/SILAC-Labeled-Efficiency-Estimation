@@ -139,9 +139,12 @@ class SpectrumCache:
         返回扫描号 scan_id 时间前后 window 分钟内的所有谱图列表
 
         参数:
-            c_increase: 重标相对轻标母离子最大可能 m/z 偏移 (Da, 已经除过 charge)
-            mz_rol:     母离子 m/z 匹配容差 (ppm)
+            c_increase: 重标 m/z 上限相对轻标的最大正向偏移 (Da, 直接当 Da 用)
+            mz_rol:     (deprecated, 不再使用) 早期作为 ppm 容差, 现窗口固定到 Da
             window:     保留时间窗口 (min)
+
+        重标母离子 m/z 窗口: [target_mz, target_mz + c_increase].
+        重标永远比轻标重 (K/R/P 同位素增重), 因此下限就是轻标 m/z 本身.
         """
         # 先获取目标谱图
         target_spec = self.get_ms2_spec(scan_id, file_name)
@@ -159,11 +162,10 @@ class SpectrumCache:
                          'charge state')
                          )
 
-        # 计算出最小的mz和最大的mz，进行过滤
-        # mz_rol 是 ppm，需要换算成 Da
-        mz_tol_da = target_mz * mz_rol * 1e-6
-        min_mz = target_mz - mz_tol_da
-        max_mz = target_mz + c_increase + mz_tol_da
+        # 重标 m/z 窗口: [轻标 m/z, 轻标 m/z + c_increase]
+        # 不再使用 ppm 容差, 因为下限被钉在 target_mz, 上限直接给 Da 余量
+        min_mz = target_mz
+        max_mz = target_mz + c_increase
 
         if target_time is None:
             raise ValueError(f"扫描号 {scan_id} 无扫描时间信息")

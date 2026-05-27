@@ -204,27 +204,11 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
             mz_array = spec['m/z array']
             intensity_array = spec['intensity array']
 
-            # 计算 SILAC 重标后母离子 m/z 相对轻标的最大可能偏移：
-            #   Δmz_max = (n_K*6.020132 + n_R*10.008275 + n_P*6.013813) / charge
-            # 旧代码写死了 150 m/z 的窗口，对一般肽段（K+R=1, charge=2~3）
-            # 而言比真实上限宽 30~50 倍，会把大量与目标无关的高 m/z MS2 谱
-            # 混进候选并参与 cosine，导致选错重标谱.
-            n_K = sequence.count('K')
-            n_R = sequence.count('R')
-            n_P = sequence.count('P')
-            try:
-                charge_int = int(charge)
-            except (TypeError, ValueError):
-                charge_int = 1
-            charge_int = max(charge_int, 1)
-            max_shift_mz = (
-                n_K * 6.020132 + n_R * 10.008275 + n_P * 6.013813
-            ) / charge_int
-            # 仪器在 SILAC 重标的丰富同位素分布中, 经常选 +1/+2/+3 同位素峰
-            # 作为母离子做隔离窗口, 而非单同位素峰. 13C 同位素间隔 ≈ 1.00335 Da,
-            # 除以 charge 即 m/z 维度的偏移. 此处余量取到 +3 同位素峰,
-            # 保证真重标谱图不会因为仪器选了高同位素峰而被排除在候选窗口外.
-            c_increase = max_shift_mz + 3 * 1.00335 / charge_int
+            # 重标母离子 m/z 窗口: [target_mz, target_mz + 10 Da].
+            # 重标永远比轻标重 (K/R/P 增重), 因此下限取轻标 m/z 本身;
+            # 上限固定 +10 Da, 足以覆盖常见 K+R 重标 + 多 P 重标 + 高同位素峰
+            # 被仪器选作母离子隔离的情形.
+            c_increase = 10.0
 
             # 获得相邻的扫描
             target_spec, near_spec = spec_cache.get_spectra_near_scan_id(
