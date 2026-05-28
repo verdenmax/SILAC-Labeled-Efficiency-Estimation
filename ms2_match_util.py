@@ -3,29 +3,29 @@ import matplotlib.pyplot as plt
 
 
 def extract_experimental_peaks(mz_array, intensity_array, theo_ions, tol_ppm=20):
-    """从实验mz_array和intensity_array中提取与理论m/z相匹配的实验强度
+    """从实验 mz_array / intensity_array 中按理论 m/z 提取实测强度.
+
+    对每个理论 (ion, z) 位置:
+      - 在 ±tol_ppm 窗口内找到峰: 取强度最大那根, 强度入向量
+      - 没找到: 该位置以 0 入向量
 
     返回:
-        extracted_intensities: 每个 (ion, z) 对应的实验强度 (ishave=False 处恒为 0)
-        matched_mass_shift:    实际匹配上的 ppm 误差 (相对 tol_ppm 归一)
-        ishave_mask:           与 extracted_intensities 同长度的布尔列表,
-                               True 表示该位置在该 best_abundance 下应当出现.
-                               调用方据此对齐 light/heavy cosine 的有效位置.
+        extracted_intensities: list, 长度 = len(theo_ions) * 2 (z=1,2 各一项)
+        matched_mass_shift:    实际匹配上那些位置的 ppm 误差 (相对 tol_ppm 归一)
     """
 
     extracted_intensities = []
     matched_mass_shift = []
-    ishave_mask = []
     protonmass = 1.00727646677  # mass.calculate_mass(formula='H+')
 
-    for ion_type, ion_number, neutral_mass, ishave in theo_ions:
+    for ion_type, ion_number, neutral_mass, _ishave in theo_ions:
         for z in range(1, 3):
             theo_mz = (neutral_mass + z * protonmass) / z
 
             delta = theo_mz * tol_ppm * 1e-6
 
             idx = np.where(np.abs(mz_array - theo_mz) <= delta)[0]
-            if len(idx) > 0 and ishave:
+            if len(idx) > 0:
                 best_idx = idx[np.argmax(intensity_array[idx])]
 
                 extracted_intensities.append(
@@ -35,9 +35,8 @@ def extract_experimental_peaks(mz_array, intensity_array, theo_ions, tol_ppm=20)
                     / tol_ppm)
             else:
                 extracted_intensities.append(0)
-            ishave_mask.append(bool(ishave))
 
-    return extracted_intensities, matched_mass_shift, ishave_mask
+    return extracted_intensities, matched_mass_shift
 
 
 def extract_experimental_peaks_plot(mz_array, intensity_array, mass_mz, theo_ions,
@@ -149,28 +148,24 @@ def match_ms2_pattern(light_theo_ions, theo_ions, light_spec_array,
     """
     对所有重标候选谱图分别打 ms2 cosine 分, 返回按分数降序的完整列表.
 
-    返回:
-        light_match_len: int — 轻标 b/y 离子在轻标谱图中匹配到的数量 (只算一次)
-        candidate_results: list[dict] — 每个候选谱图一条, 按 ms2_cos 降序排序:
-            [
-              {'spec_id': str, 'ms2_cos': float, 'heavy_match_len': int},
-              ...
-            ]
+    cosine = sum(L * H) / (||L|| * ||H||)
+       L[i]: 第 i 个理论 (b/y ion, z) 在轻标谱图中的实测强度, 没匹配上则 0
+       H[i]: 第 i 个理论 (b/y ion, z) 在重标候选谱图中的实测强度, 没匹配上则 0
+       i 遍历全部理论 b/y 离子 × z=1,2
 
-    两项不同性质的过滤 / 计算规则:
-      1. 信号太差时整条肽段直接丢弃: light_match_len < 4 (轻标侧匹配上的 b/y
-         不足 4 根) 时返回空候选列表 -> top1/top2 全部 None.
-         这是 "信号差到打分无意义" 的肽段层面早过滤.
-      2. 通过上面早过滤后, 每张候选谱图都算 cosine — 不论该位置是否有信号,
-         只要 light_ishave AND heavy_ishave = True 就进入向量 (匹配不上则填 0).
-         cosine 衡量的是 "理论 b/y 形状 vs 实测信号", 而不是 "已命中峰之间的形状".
+    返回:
+        light_match_len: int — 轻标侧实际匹配上的 (ion, z) 数 (只算一次)
+        candidate_results: list[dict] — 每个候选谱图一条, 按 ms2_cos 降序:
+            [{'spec_id': str, 'ms2_cos': float, 'heavy_match_len': int}, ...]
+
+        早过滤: light_match_len < 4 时返回 (n, []) -> top1/top2 全 None
+        (信号太差打分无意义).
     """
 
     (light_mz_array, light_intensity_array, light_exp_mz) = light_spec_array
 
-    light_match_intensity, matched_mass_shift, light_mask = (
-        extract_experimental_peaks(
-            light_mz_array, light_intensity_array, light_theo_ions))
+    light_match_intensity, matched_mass_shift = extract_experimental_peaks(
+        light_mz_array, light_intensity_array, light_theo_ions)
 
     light_match_len = len(matched_mass_shift)
 
@@ -178,41 +173,22 @@ def match_ms2_pattern(light_theo_ions, theo_ions, light_spec_array,
         return light_match_len, []
 
     light_match_arr = np.array(light_match_intensity, dtype=float)
-    light_mask_arr = np.array(light_mask, dtype=bool)
 
     candidate_results = []
     for spec_id, (mz_array, intensity_array, exp_mz) in candidate_array.items():
-        exp_intensity, matched_mass_shift, heavy_mask = extract_experimental_peaks(
+        exp_intensity, matched_mass_shift = extract_experimental_peaks(
             mz_array, intensity_array, theo_ions,
             tol_ppm=tol_ppm)
 
-        # 按 ion identity 对齐: 取理论 ishave=True 的位置进入 cosine.
-        # 未匹配上信号的位置以 0 进入向量, 参与 cosine 计算 (这样 cosine 才能
-        # 反映 "形状贴合度" 而不是 "命中峰之间的形状").
-        heavy_mask_arr = np.array(heavy_mask, dtype=bool)
-        valid = light_mask_arr & heavy_mask_arr
-        if not np.any(valid):
-            candidate_results.append({
-                'spec_id': spec_id,
-                'ms2_cos': 0.0,
-                'heavy_match_len': len(matched_mass_shift),
-            })
-            continue
-
-        exp_intensity_arr = np.array(exp_intensity, dtype=float)
-        light_vec = light_match_arr[valid]
-        heavy_vec = exp_intensity_arr[valid]
-
-        light_norm = i2_normalize(light_vec)
-        heavy_norm = i2_normalize(heavy_vec)
-        total_score = cosine_similarity(light_norm, heavy_norm)
+        heavy_arr = np.array(exp_intensity, dtype=float)
+        total_score = cosine_similarity(light_match_arr, heavy_arr)
 
         candidate_results.append({
             'spec_id': spec_id,
-            'ms2_cos': total_score,
+            'ms2_cos': float(total_score),
             'heavy_match_len': len(matched_mass_shift),
         })
 
-    # 按 ms2_cos 降序
     candidate_results.sort(key=lambda r: r['ms2_cos'], reverse=True)
     return light_match_len, candidate_results
+

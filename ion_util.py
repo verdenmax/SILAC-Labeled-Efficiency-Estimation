@@ -48,8 +48,8 @@ def calc_b_y_ions(
       - light (is_light=True):  无 SILAC 偏移 (K/R/P 全无重标)
       - heavy (is_light=False): 全 K + R + P 重标 (silac_add + p_count_local * 6.013813)
 
-    ishave 字段始终为 True (没有 "可能存在 / 不存在" 的二态了),
-    保留是为了不改动下游 ms2_match_util.extract_experimental_peaks 的签名.
+    元组里的第 4 位 (ishave) 留作占位 True, 保留是为了不改动下游
+    ms2_match_util.extract_experimental_peaks 解包签名.
     """
 
     h2o_mass = 18.0105646837  # mass.calculate_mass(formula='H2O')
