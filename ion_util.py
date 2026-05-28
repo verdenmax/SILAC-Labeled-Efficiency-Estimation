@@ -73,6 +73,7 @@ def calc_b_y_ions(
         p_count = sequence[0:i].count('P')
         b_ions.append(("b", i, b_mass, True))  # b 离子加质子
         for j in range(0, p_count):
+            # P 重标 6.013813 C(-5)N(-1)13C(5)15N(1)
             b_mass += 6.013813
             if best_abundance > j:
                 b_ions.append(("b", i, b_mass, True))  # b 离子加质子
@@ -95,6 +96,7 @@ def calc_b_y_ions(
         p_count = sequence[-i:].count('P')
         y_ions.append(("y", i, y_mass, True))
         for j in range(0, p_count):
+            # P 重标 6.013813 C(-5)N(-1)13C(5)15N(1)
             y_mass += 6.013813
 
             if best_abundance > j:

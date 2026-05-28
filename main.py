@@ -46,78 +46,72 @@ def multiprocess_row(row, mz_array, intensity_array,
     except (TypeError, ValueError):
         charge_int = 1
     charge_int = max(charge_int, 1)
-    # SILAC K/R 全标后整条肽段相对轻标的中性质量增量 → 除 charge 得 m/z 偏移
-    silac_shift_mz = ion_util.silac_add(sequence) / charge_int
 
-    # 进行处理，获得丰度对应的同位素峰簇
+    # K/R/P 全标后整条肽段相对轻标的中性质量增量 / charge → m/z 偏移
+    # (K/R 培养基全标 + P 全部 13C5 15N1 重标)
+    p_count = sequence.count('P')
+    silac_shift_mz = (
+        ion_util.silac_add(sequence) +  # K + R
+        p_count * 6.013813              # P
+    ) / charge_int
+
+    # 全 P 重标对应的 ms1 同位素分布 (我们不再枚举部分 P 重标)
     all_abundance_isotopic = spec_util.calc_peptide_isotopic_mass(
         sequence, modification, charge, abundance_threshold,
         modification_composition)
+    full_heavy_isotopic = {p_count: all_abundance_isotopic[p_count]}
 
-    # 进行母离子谱图匹配
-    # NOTE:　这里的实现有问题。现在强度打分占比太高
-    # 之后需要优化打分占比问题
+    # MS1 匹配 (只针对全 P 理论重标同位素分布)
     abundance_result = spec_match_util.match_isotopic_pattern(
-        mz_array, intensity_array, all_abundance_isotopic, tol_ppm=tol_ppm)
+        mz_array, intensity_array, full_heavy_isotopic, tol_ppm=tol_ppm)
+    if abundance_result:
+        _, ms1_score, ms1_cos = abundance_result[0]
+    else:
+        ms1_score, ms1_cos = None, None
 
-    # 收集每个 abundance 对应的完整候选结果, 最后按 ms2_cos 取 top2
+    # 全 P 重标的 b/y 离子 (heavy) + 普通轻标 b/y 离子 (light)
+    b_ions, y_ions = ion_util.calc_b_y_ions(
+        sequence, modification, modification_map,
+        p_count, charge, False)
+    light_b_ions, light_y_ions = ion_util.calc_b_y_ions(
+        sequence, modification, modification_map,
+        0, charge, True)
+
+    # MS2 候选谱图打分: 一次性返回所有候选, 按 ms2_cos 降序
+    light_match_len, candidate_results = ms2_match_util.match_ms2_pattern(
+        light_b_ions + light_y_ions, b_ions + y_ions,
+        light_spec_array, candidate_array, tol_ppm)
+
+    # 理论重标 m/z = 实测轻标 m/z + 全 K/R/P 偏移
+    # 以实测轻标 m/z 为基准, 便于与实测重标 m/z 直接相减 (mz_delta)
+    if light_mz is not None:
+        expected_heavy_mz = light_mz + silac_shift_mz
+    else:
+        expected_heavy_mz = None
+
+    # 把每个候选展开成 row 字段需要的字典格式 (顺序与 candidate_results 一致)
     all_results = []
-
-    for (tot_abundance, tot_ms1_score, tot_ms1_cosine) in abundance_result:
-        # 获得当前丰度下b,y离子
-        b_ions, y_ions = ion_util.calc_b_y_ions(
-            sequence, modification, modification_map,
-            tot_abundance, charge, False)
-
-        # 获得轻标的信息
-        light_b_ions, light_y_ions = ion_util.calc_b_y_ions(
-            sequence, modification, modification_map,
-            0, charge, True)
-
-        total_score, spec_info = ms2_match_util.match_ms2_pattern(
-            light_b_ions + light_y_ions, b_ions + y_ions,
-            light_spec_array, candidate_array, tol_ppm)
-
-        heavy_spec_id = spec_info[0]
-        light_match_len = spec_info[3]
-        heavy_match_len = spec_info[4]
-
-        # 理论重标 m/z = 轻标 m/z + SILAC K/R 偏移 + P 重标 × 6.013813 / charge
-        # 以实测轻标 m/z 为基准便于与实测重标 m/z 直接相减 (mz_delta)
-        if light_mz is not None:
-            expected_heavy_mz = (
-                light_mz + silac_shift_mz +
-                tot_abundance * 6.013813 / charge_int
-            )
-        else:
-            expected_heavy_mz = None
-
-        # 实测重标 m/z = 选中谱图的 precursor selected ion m/z
-        if heavy_spec_id is not None and heavy_spec_id in candidate_array:
-            actual_heavy_mz = candidate_array[heavy_spec_id][2]
-        else:
-            actual_heavy_mz = None
-
+    for cand in candidate_results:
+        heavy_spec_id = cand['spec_id']
+        actual_heavy_mz = (candidate_array[heavy_spec_id][2]
+                           if heavy_spec_id in candidate_array else None)
         if expected_heavy_mz is not None and actual_heavy_mz is not None:
             mz_delta = actual_heavy_mz - expected_heavy_mz
         else:
             mz_delta = None
 
         all_results.append({
-            'abundance': tot_abundance,
-            'ms1_score': tot_ms1_score,
-            'ms1_cos': tot_ms1_cosine,
-            'ms2_cos': total_score,
+            'abundance': p_count,
+            'ms1_score': ms1_score,
+            'ms1_cos': ms1_cos,
+            'ms2_cos': cand['ms2_cos'],
             'heavy_spec_id': heavy_spec_id,
             'light_match_len': light_match_len,
-            'heavy_match_len': heavy_match_len,
+            'heavy_match_len': cand['heavy_match_len'],
             'expected_heavy_mz': expected_heavy_mz,
             'actual_heavy_mz': actual_heavy_mz,
             'mz_delta': mz_delta,
         })
-
-    # 按 ms2_cos 降序, 取 top1 / top2
-    all_results.sort(key=lambda r: r['ms2_cos'], reverse=True)
 
     empty_record = {
         'abundance': None, 'ms1_score': None, 'ms1_cos': None,
@@ -246,18 +240,31 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
             mz_array = spec['m/z array']
             intensity_array = spec['intensity array']
 
-            # 重标母离子 m/z 窗口: [target_mz, target_mz + 10 Da].
-            # 重标永远比轻标重 (K/R/P 增重), 因此下限取轻标 m/z 本身;
-            # 上限固定 +10 Da, 足以覆盖常见 K+R 重标 + 多 P 重标 + 高同位素峰
-            # 被仪器选作母离子隔离的情形.
-            c_increase = 10.0
+            # 理论重标 (全 K + R + P 重标) 相对轻标的 m/z 偏移
+            try:
+                charge_int = int(charge)
+            except (TypeError, ValueError):
+                charge_int = 1
+            charge_int = max(charge_int, 1)
+            n_P = sequence.count('P')
+            theory_shift = (
+                ion_util.silac_add(sequence) +  # K + R
+                n_P * 6.013813                  # P
+            ) / charge_int
+
+            # 候选 ms2 母离子 m/z 窗口:
+            #   [max(light_mz, theory_heavy_mz - 10),  theory_heavy_mz + 10]
+            # 下限做 max(light_mz, ...) 是因为重标永远 >= 轻标, 防止下限滑到轻标以下.
+            # 这里用相对 light_mz 的偏移表示, 由 get_spectra_near_scan_id 加回 target_mz.
+            min_mz_offset = max(0.0, theory_shift - 10.0)
+            max_mz_offset = theory_shift + 10.0
 
             # 获得相邻的扫描
             target_spec, near_spec = spec_cache.get_spectra_near_scan_id(
                 scan_id=int(ms2id),
                 file_name=spec_filename,
-                c_increase=c_increase,
-                mz_rol=mass_rol,
+                min_mz_offset=min_mz_offset,
+                max_mz_offset=max_mz_offset,
                 window=retent_time_rol)
 
             # 添加所有候选的肽段

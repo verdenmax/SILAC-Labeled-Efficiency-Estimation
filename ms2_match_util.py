@@ -147,13 +147,17 @@ def i2_normalize(intensity_array):
 def match_ms2_pattern(light_theo_ions, theo_ions, light_spec_array,
                       candidate_array, tol_ppm=20, param_K=0.8):
     """
-    主函数：对所有的理论同位素分布做匹配，返回最佳匹配结果
-    """
+    对所有重标候选谱图分别打 ms2 cosine 分, 返回按分数降序的完整列表.
 
-    best_spec_id = None
-    best_score = -np.inf
-    best_light_match_len = 0
-    best_heavy_match_len = 0
+    返回:
+        light_match_len: int — 轻标 b/y 离子在轻标谱图中匹配到的数量 (只算一次)
+        candidate_results: list[dict] — 每个候选谱图一条, 按 ms2_cos 降序排序:
+            [
+              {'spec_id': str, 'ms2_cos': float, 'heavy_match_len': int},
+              ...
+            ]
+        如果轻标侧匹配数 < 4, candidate_results 为空列表 (无意义打分).
+    """
 
     (light_mz_array, light_intensity_array, light_exp_mz) = light_spec_array
 
@@ -161,17 +165,16 @@ def match_ms2_pattern(light_theo_ions, theo_ions, light_spec_array,
         extract_experimental_peaks(
             light_mz_array, light_intensity_array, light_theo_ions))
 
-    best_light_match_len = len(matched_mass_shift)
+    light_match_len = len(matched_mass_shift)
 
-    if len(matched_mass_shift) < 4:
-        return best_score, (best_spec_id, None, None,
-                            best_light_match_len, best_heavy_match_len)
+    if light_match_len < 4:
+        return light_match_len, []
 
     light_match_arr = np.array(light_match_intensity, dtype=float)
     light_mask_arr = np.array(light_mask, dtype=bool)
 
+    candidate_results = []
     for spec_id, (mz_array, intensity_array, exp_mz) in candidate_array.items():
-        # 提取实验峰
         exp_intensity, matched_mass_shift, heavy_mask = extract_experimental_peaks(
             mz_array, intensity_array, theo_ions,
             tol_ppm=tol_ppm)
@@ -192,17 +195,12 @@ def match_ms2_pattern(light_theo_ions, theo_ions, light_spec_array,
         heavy_norm = i2_normalize(heavy_vec)
         total_score = cosine_similarity(light_norm, heavy_norm)
 
-        # 更新最佳匹配
-        if total_score > best_score:
-            best_score = total_score
-            best_spec_id = spec_id
-            best_heavy_match_len = len(matched_mass_shift)
+        candidate_results.append({
+            'spec_id': spec_id,
+            'ms2_cos': total_score,
+            'heavy_match_len': len(matched_mass_shift),
+        })
 
-    if best_spec_id is None:
-        light_mz, light_inten = None, None
-    else:
-        exp_intensity, light_mz, light_inten = extract_experimental_peaks_plot(
-            *candidate_array[best_spec_id], theo_ions, tol_ppm=tol_ppm)
-
-    return best_score, (best_spec_id, light_mz, light_inten,
-                        best_light_match_len, best_heavy_match_len)
+    # 按 ms2_cos 降序
+    candidate_results.sort(key=lambda r: r['ms2_cos'], reverse=True)
+    return light_match_len, candidate_results

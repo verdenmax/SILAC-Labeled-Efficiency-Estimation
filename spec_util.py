@@ -180,7 +180,7 @@ def calc_peptide_isotopic_mass(sequence, modification,
 
         result[i] = calc_isotopic_mz(base_iso, charge, modified_mass)
 
-        # p进行了重标
+        # p进行了重标 6.013813 C(-5)N(-1)13C(5)15N(1)
         modified_mass += 6.013813
 
     return result
