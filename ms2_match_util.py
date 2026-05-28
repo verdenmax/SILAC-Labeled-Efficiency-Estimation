@@ -156,7 +156,14 @@ def match_ms2_pattern(light_theo_ions, theo_ions, light_spec_array,
               {'spec_id': str, 'ms2_cos': float, 'heavy_match_len': int},
               ...
             ]
-        如果轻标侧匹配数 < 4, candidate_results 为空列表 (无意义打分).
+
+    两项不同性质的过滤 / 计算规则:
+      1. 信号太差时整条肽段直接丢弃: light_match_len < 4 (轻标侧匹配上的 b/y
+         不足 4 根) 时返回空候选列表 -> top1/top2 全部 None.
+         这是 "信号差到打分无意义" 的肽段层面早过滤.
+      2. 通过上面早过滤后, 每张候选谱图都算 cosine — 不论该位置是否有信号,
+         只要 light_ishave AND heavy_ishave = True 就进入向量 (匹配不上则填 0).
+         cosine 衡量的是 "理论 b/y 形状 vs 实测信号", 而不是 "已命中峰之间的形状".
     """
 
     (light_mz_array, light_intensity_array, light_exp_mz) = light_spec_array
@@ -179,12 +186,17 @@ def match_ms2_pattern(light_theo_ions, theo_ions, light_spec_array,
             mz_array, intensity_array, theo_ions,
             tol_ppm=tol_ppm)
 
-        # 按 ion identity 对齐: 只保留两侧都 ishave=True 的位置进入 cosine.
-        # 否则 light 端永远为 0、heavy 端非零的位置会让 heavy 分母虚高,
-        # 把在 P 重标 m/z 附近有强信号的真重标候选反而压分.
+        # 按 ion identity 对齐: 取理论 ishave=True 的位置进入 cosine.
+        # 未匹配上信号的位置以 0 进入向量, 参与 cosine 计算 (这样 cosine 才能
+        # 反映 "形状贴合度" 而不是 "命中峰之间的形状").
         heavy_mask_arr = np.array(heavy_mask, dtype=bool)
         valid = light_mask_arr & heavy_mask_arr
         if not np.any(valid):
+            candidate_results.append({
+                'spec_id': spec_id,
+                'ms2_cos': 0.0,
+                'heavy_match_len': len(matched_mass_shift),
+            })
             continue
 
         exp_intensity_arr = np.array(exp_intensity, dtype=float)
