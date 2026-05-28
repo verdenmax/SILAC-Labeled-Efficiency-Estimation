@@ -86,41 +86,36 @@ def multiprocess_row(row, mz_array, intensity_array,
     else:
         expected_heavy_mz = None
 
-    # 把每个候选展开成 row 字段需要的字典格式 (顺序与 candidate_results 一致)
-    all_results = []
-    for cand in candidate_results:
-        heavy_spec_id = cand['spec_id']
+    # 输出: 候选张数 + 最佳候选 (ms2_cos 最高那张)
+    # 候选 ms2 谱图来自 RT ±0.4 min + m/z [light, light + theory_shift + 10 Da]
+    # 窗口内已排除轻标 ms2 自身; n_candidates = 0 说明窗口里没有任何匹配
+    row['n_candidates'] = len(candidate_results)
+    row['abundance'] = p_count
+    row['ms1_score'] = ms1_score
+    row['ms1_cos'] = ms1_cos
+    row['light_match_len'] = light_match_len
+    row['expected_heavy_mz'] = expected_heavy_mz
+
+    if candidate_results:
+        best = candidate_results[0]
+        heavy_spec_id = best['spec_id']
         actual_heavy_mz = (candidate_array[heavy_spec_id][2]
                            if heavy_spec_id in candidate_array else None)
         if expected_heavy_mz is not None and actual_heavy_mz is not None:
             mz_delta = actual_heavy_mz - expected_heavy_mz
         else:
             mz_delta = None
-
-        all_results.append({
-            'abundance': p_count,
-            'ms1_score': ms1_score,
-            'ms1_cos': ms1_cos,
-            'ms2_cos': cand['ms2_cos'],
-            'heavy_spec_id': heavy_spec_id,
-            'light_match_len': light_match_len,
-            'heavy_match_len': cand['heavy_match_len'],
-            'expected_heavy_mz': expected_heavy_mz,
-            'actual_heavy_mz': actual_heavy_mz,
-            'mz_delta': mz_delta,
-        })
-
-    empty_record = {
-        'abundance': None, 'ms1_score': None, 'ms1_cos': None,
-        'ms2_cos': None, 'heavy_spec_id': None,
-        'light_match_len': None, 'heavy_match_len': None,
-        'expected_heavy_mz': None, 'actual_heavy_mz': None,
-        'mz_delta': None,
-    }
-    for rank in (1, 2):
-        record = all_results[rank - 1] if len(all_results) >= rank else empty_record
-        for key, value in record.items():
-            row[f'top{rank}_{key}'] = value
+        row['ms2_cos'] = best['ms2_cos']
+        row['heavy_match_len'] = best['heavy_match_len']
+        row['heavy_spec_id'] = heavy_spec_id
+        row['actual_heavy_mz'] = actual_heavy_mz
+        row['mz_delta'] = mz_delta
+    else:
+        row['ms2_cos'] = None
+        row['heavy_match_len'] = None
+        row['heavy_spec_id'] = None
+        row['actual_heavy_mz'] = None
+        row['mz_delta'] = None
 
     return row
 

@@ -158,8 +158,8 @@ def match_ms2_pattern(light_theo_ions, theo_ions, light_spec_array,
         candidate_results: list[dict] — 每个候选谱图一条, 按 ms2_cos 降序:
             [{'spec_id': str, 'ms2_cos': float, 'heavy_match_len': int}, ...]
 
-        早过滤: light_match_len < 4 时返回 (n, []) -> top1/top2 全 None
-        (信号太差打分无意义).
+        早过滤: light_match_len < 4 时返回 (n, []) -> 下游写为 n_candidates=0,
+        最佳候选字段全 None (信号太差打分无意义).
     """
 
     (light_mz_array, light_intensity_array, light_exp_mz) = light_spec_array
