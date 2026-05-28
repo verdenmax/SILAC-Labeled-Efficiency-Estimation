@@ -165,7 +165,8 @@ def match_ms2_pattern(light_theo_ions, theo_ions, light_spec_array,
     (light_mz_array, light_intensity_array, light_exp_mz) = light_spec_array
 
     light_match_intensity, matched_mass_shift = extract_experimental_peaks(
-        light_mz_array, light_intensity_array, light_theo_ions)
+        light_mz_array, light_intensity_array, light_theo_ions,
+        tol_ppm=tol_ppm)
 
     light_match_len = len(matched_mass_shift)
 

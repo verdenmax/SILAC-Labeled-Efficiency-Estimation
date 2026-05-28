@@ -195,10 +195,10 @@ def match_isotopic_pattern(mz_array, intensity_array,
     total_spectrum_intensity = np.sum(intensity_array)
     # NOTE: 不需要记录base
 
-    # 不同丰度的分数，利用这个丰度分数来进行画图
+    # 不同丰度的分数
+    # (历史上用于画 c13_abundance vs score 曲线; 现在 all_abundance_isotopic
+    #  只剩 "全 K + R + P 重标" 一条, 不再枚举, 但保留 dict 结构以兼容接口.)
     all_abundance_score = []
-
-    all_abundance_score.append((0, -np.inf, 0))
 
     # plot_matched_spectrum(mz_array, intensity_array, base_intensity)
     for c13_abundance, theo_array in all_abundance_isotopic.items():
