@@ -166,22 +166,21 @@ def calc_peptide_isotopic_mass(sequence, modification,
     # 记录这个C13_abundance对应的所有同位素峰
     result = {}
 
+    # 整条肽段的 SILAC 偏移 (K + R + 全 P 重标)
     modified_mass = 0.0
-    # 遍历肽段序列中的每个氨基酸
     for amino_acid in sequence:
         if amino_acid == 'K':  # 赖氨酸重标 6.020132 C(-6)13C(6)
             modified_mass += 6.020132
         elif amino_acid == 'R':  # 精氨酸重标 10.008275  C(-6)N(-4)13C(6)15N(4)
             modified_mass += 10.008275
+        elif amino_acid == 'P':  # 脯氨酸全 P 重标 6.013813 C(-5)N(-1)13C(5)15N(1)
+            modified_mass += 6.013813
 
-    # 存储c13_abundance 对应的所有同位素峰簇的m/z
+    # 现在策略只算 "全 K + R + P 重标" 这一套同位素分布;
+    # 不再枚举 0..p_count 个 P 重标的所有组合.
+    # 返回 dict 只为兼容 main 端原本对 abundance 索引的访问形态.
     p_counts = sequence.count('P')
-    for i in range(0, p_counts + 1):
-
-        result[i] = calc_isotopic_mz(base_iso, charge, modified_mass)
-
-        # p进行了重标 6.013813 C(-5)N(-1)13C(5)15N(1)
-        modified_mass += 6.013813
+    result[p_counts] = calc_isotopic_mz(base_iso, charge, modified_mass)
 
     return result
 

@@ -55,11 +55,10 @@ def multiprocess_row(row, mz_array, intensity_array,
         p_count * 6.013813              # P
     ) / charge_int
 
-    # 全 P 重标对应的 ms1 同位素分布 (我们不再枚举部分 P 重标)
-    all_abundance_isotopic = spec_util.calc_peptide_isotopic_mass(
+    # 全 K + R + P 重标的 ms1 同位素分布 (单一一套, 不再枚举)
+    full_heavy_isotopic = spec_util.calc_peptide_isotopic_mass(
         sequence, modification, charge, abundance_threshold,
         modification_composition)
-    full_heavy_isotopic = {p_count: all_abundance_isotopic[p_count]}
 
     # MS1 匹配 (只针对全 P 理论重标同位素分布)
     abundance_result = spec_match_util.match_isotopic_pattern(
@@ -69,13 +68,11 @@ def multiprocess_row(row, mz_array, intensity_array,
     else:
         ms1_score, ms1_cos = None, None
 
-    # 全 P 重标的 b/y 离子 (heavy) + 普通轻标 b/y 离子 (light)
+    # 全 K+R+P 重标的 b/y 离子 (heavy) + 普通轻标 b/y 离子 (light)
     b_ions, y_ions = ion_util.calc_b_y_ions(
-        sequence, modification, modification_map,
-        p_count, charge, False)
+        sequence, modification, modification_map, charge, False)
     light_b_ions, light_y_ions = ion_util.calc_b_y_ions(
-        sequence, modification, modification_map,
-        0, charge, True)
+        sequence, modification, modification_map, charge, True)
 
     # MS2 候选谱图打分: 一次性返回所有候选, 按 ms2_cos 降序
     light_match_len, candidate_results = ms2_match_util.match_ms2_pattern(

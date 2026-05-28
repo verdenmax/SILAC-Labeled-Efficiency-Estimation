@@ -39,11 +39,18 @@ def calc_b_y_ions(
     sequence: str,
     mod_string: str,
     modification_map,
-    best_abundance: int,
     charge,
     is_light: bool,
 ):
-    """返回两个列表：b_ions, y_ions"""
+    """返回两个列表：b_ions, y_ions
+
+    每个 b/y 离子位置只发出一根理论 m/z:
+      - light (is_light=True):  无 SILAC 偏移 (K/R/P 全无重标)
+      - heavy (is_light=False): 全 K + R + P 重标 (silac_add + p_count_local * 6.013813)
+
+    ishave 字段始终为 True (没有 "可能存在 / 不存在" 的二态了),
+    保留是为了不改动下游 ms2_match_util.extract_experimental_peaks 的签名.
+    """
 
     h2o_mass = 18.0105646837  # mass.calculate_mass(formula='H2O')
 
@@ -56,52 +63,34 @@ def calc_b_y_ions(
     n = len(sequence)
     # 遍历所有长度，得到所有b,y离子
     for i in range(1, n):
-        # 先获得b离子的最可能的同位素composition
+        # ── b 离子 ────────────────────────────────────────────────
         b_composition = mass.Composition(sequence[0:i])
-        # b_mass = mass.fast_mass(sequence[0:i], ion_type='b')
-        # pos=0 是 N 端修饰（如 Acetyl[ProteinN-term]），所有 b 离子都包含 N 端，
-        # 因此从 0 开始遍历
+        # pos=0 是 N 端修饰（如 Acetyl[ProteinN-term]）, 所有 b 离子都包含 N 端
         for pos in range(0, i + 1):
             if pos in mods:
                 b_composition += mods[pos]
-
         b_mass = b_composition.mass() - h2o_mass
 
         if not is_light:
+            # 全 K + R 重标
             b_mass += silac_add(sequence[0:i])
+            # 全 P 重标 (5C + 1N) ×6.013813 per P
+            b_mass += sequence[0:i].count('P') * 6.013813
 
-        p_count = sequence[0:i].count('P')
-        b_ions.append(("b", i, b_mass, True))  # b 离子加质子
-        for j in range(0, p_count):
-            # P 重标 6.013813 C(-5)N(-1)13C(5)15N(1)
-            b_mass += 6.013813
-            if best_abundance > j:
-                b_ions.append(("b", i, b_mass, True))  # b 离子加质子
-            else:
-                b_ions.append(("b", i, b_mass, False))  # b 离子加质子
+        b_ions.append(("b", i, b_mass, True))
 
-        # 获得 y 离子最可能的同位素 composition
+        # ── y 离子 ────────────────────────────────────────────────
         y_composition = mass.Composition(sequence[-i:])
-        # y_mass = mass.fast_mass(sequence[-i:], ion_type='y')
-        # 残基位置 n-i+1..n 在 y_i 范围内；pos = n+1 是 C 端修饰，所有 y 离子都包含 C 端
-        for pos in range(n-i+1, n+2):
+        # 残基位置 n-i+1..n 在 y_i 范围内; pos = n+1 是 C 端修饰, 所有 y 离子都包含 C 端
+        for pos in range(n - i + 1, n + 2):
             if pos in mods:
                 y_composition += mods[pos]
-
         y_mass = y_composition.mass()
 
         if not is_light:
             y_mass += silac_add(sequence[-i:])
+            y_mass += sequence[-i:].count('P') * 6.013813
 
-        p_count = sequence[-i:].count('P')
         y_ions.append(("y", i, y_mass, True))
-        for j in range(0, p_count):
-            # P 重标 6.013813 C(-5)N(-1)13C(5)15N(1)
-            y_mass += 6.013813
-
-            if best_abundance > j:
-                y_ions.append(("y", i, y_mass, True))
-            else:
-                y_ions.append(("y", i, y_mass, False))
 
     return b_ions, y_ions
