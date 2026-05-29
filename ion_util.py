@@ -41,12 +41,16 @@ def calc_b_y_ions(
     modification_map,
     charge,
     is_light: bool,
+    include_p_shift: bool = True,
 ):
     """返回两个列表：b_ions, y_ions
 
     每个 b/y 离子位置只发出一根理论 m/z:
       - light (is_light=True):  无 SILAC 偏移 (K/R/P 全无重标)
-      - heavy (is_light=False): 全 K + R + P 重标 (silac_add + p_count_local * 6.013813)
+      - heavy (is_light=False): K + R 全重标; P 是否重标由 include_p_shift 控制
+          - include_p_shift=True  → fullP: 每个 P 加 6.013813 (5C + 1N)
+          - include_p_shift=False → zeroP: P 不加偏移 (只重标 K / R)
+      - is_light=True 时 include_p_shift 被忽略 (轻标本身没有 SILAC 偏移)
 
     元组里的第 4 位 (ishave) 留作占位 True, 保留是为了不改动下游
     ms2_match_util.extract_experimental_peaks 解包签名.
@@ -74,8 +78,9 @@ def calc_b_y_ions(
         if not is_light:
             # 全 K + R 重标
             b_mass += silac_add(sequence[0:i])
-            # 全 P 重标 (5C + 1N) ×6.013813 per P
-            b_mass += sequence[0:i].count('P') * 6.013813
+            # 全 P 重标 (5C + 1N) ×6.013813 per P, 仅 fullP 策略加
+            if include_p_shift:
+                b_mass += sequence[0:i].count('P') * 6.013813
 
         b_ions.append(("b", i, b_mass, True))
 
@@ -89,7 +94,8 @@ def calc_b_y_ions(
 
         if not is_light:
             y_mass += silac_add(sequence[-i:])
-            y_mass += sequence[-i:].count('P') * 6.013813
+            if include_p_shift:
+                y_mass += sequence[-i:].count('P') * 6.013813
 
         y_ions.append(("y", i, y_mass, True))
 

@@ -35,6 +35,21 @@ def multiprocess_row(row, mz_array, intensity_array,
                      light_spec_array,
                      candidate_array, tol_ppm
                      ):
+    """对单条轻标 PSM 同时跑 fullP 与 zeroP 两套打分.
+
+    输出共享字段 (3):
+        abundance        - 序列里 P 残基个数
+        light_match_len  - 轻标谱图中实测匹配到的 b/y 离子数
+        strategy         - 'distinct' (P>0 两策略不同) / 'shared' (P=0 两策略等价)
+
+    输出 fullP_* / zeroP_* 各 9 字段:
+        n_candidates / ms1_score / ms1_cos / expected_heavy_mz / ms2_cos /
+        heavy_match_len / heavy_spec_id / actual_heavy_mz / mz_delta
+
+    P == 0 时, fullP 与 zeroP 数学上完全相同 (没 P 可重标),
+    strategy='shared', 只填 fullP_* 这一组, zeroP_* 全部 None,
+    避免下游统计重复计数.
+    """
     sequence = row['Sequence']
     charge = row['Charge']
     modification = row['Modification']
@@ -47,75 +62,134 @@ def multiprocess_row(row, mz_array, intensity_array,
         charge_int = 1
     charge_int = max(charge_int, 1)
 
-    # K/R/P 全标后整条肽段相对轻标的中性质量增量 / charge → m/z 偏移
-    # (K/R 培养基全标 + P 全部 13C5 15N1 重标)
     p_count = sequence.count('P')
-    silac_shift_mz = (
-        ion_util.silac_add(sequence) +  # K + R
-        p_count * 6.013813              # P
-    ) / charge_int
 
-    # 全 K + R + P 重标的 ms1 同位素分布 (单一一套, 不再枚举)
-    full_heavy_isotopic = spec_util.calc_peptide_isotopic_mass(
-        sequence, modification, charge, abundance_threshold,
-        modification_composition)
+    # ── 共享字段 ────────────────────────────────────────────────
+    row['abundance'] = p_count
+    row['strategy'] = 'distinct' if p_count > 0 else 'shared'
 
-    # MS1 匹配 (只针对全 P 理论重标同位素分布)
-    abundance_result = spec_match_util.match_isotopic_pattern(
-        mz_array, intensity_array, full_heavy_isotopic, tol_ppm=tol_ppm)
-    if abundance_result:
-        _, ms1_score, ms1_cos = abundance_result[0]
-    else:
-        ms1_score, ms1_cos = None, None
-
-    # 全 K+R+P 重标的 b/y 离子 (heavy) + 普通轻标 b/y 离子 (light)
-    b_ions, y_ions = ion_util.calc_b_y_ions(
-        sequence, modification, modification_map, charge, False)
+    # ── 计算轻标 b/y (两策略共用) ───────────────────────────────
     light_b_ions, light_y_ions = ion_util.calc_b_y_ions(
         sequence, modification, modification_map, charge, True)
+    light_theo = light_b_ions + light_y_ions
 
-    # MS2 候选谱图打分: 一次性返回所有候选, 按 ms2_cos 降序
-    light_match_len, candidate_results = ms2_match_util.match_ms2_pattern(
-        light_b_ions + light_y_ions, b_ions + y_ions,
-        light_spec_array, candidate_array, tol_ppm)
+    # ── 局部 helper: 对一个策略 (fullP 或 zeroP) 跑完整打分 ──
+    def _score_strategy(include_p_shift):
+        # SILAC m/z 偏移
+        silac_shift_mz = (
+            ion_util.silac_add(sequence) +
+            (p_count * 6.013813 if include_p_shift else 0.0)
+        ) / charge_int
 
-    # 理论重标 m/z = 实测轻标 m/z + 全 K/R/P 偏移
-    # 以实测轻标 m/z 为基准, 便于与实测重标 m/z 直接相减 (mz_delta)
-    if light_mz is not None:
-        expected_heavy_mz = light_mz + silac_shift_mz
-    else:
-        expected_heavy_mz = None
-
-    # 输出: 候选张数 + 最佳候选 (ms2_cos 最高那张)
-    # 候选 ms2 谱图来自 RT ±0.4 min + m/z [light, light + theory_shift + 10 Da]
-    # 窗口内已排除轻标 ms2 自身; n_candidates = 0 说明窗口里没有任何匹配
-    row['n_candidates'] = len(candidate_results)
-    row['abundance'] = p_count
-    row['ms1_score'] = ms1_score
-    row['ms1_cos'] = ms1_cos
-    row['light_match_len'] = light_match_len
-    row['expected_heavy_mz'] = expected_heavy_mz
-
-    if candidate_results:
-        best = candidate_results[0]
-        heavy_spec_id = best['spec_id']
-        actual_heavy_mz = (candidate_array[heavy_spec_id][2]
-                           if heavy_spec_id in candidate_array else None)
-        if expected_heavy_mz is not None and actual_heavy_mz is not None:
-            mz_delta = actual_heavy_mz - expected_heavy_mz
+        # ms1 同位素分布 + ms1 打分
+        heavy_iso = spec_util.calc_peptide_isotopic_mass(
+            sequence, modification, charge, abundance_threshold,
+            modification_composition, include_p_shift=include_p_shift)
+        abundance_result = spec_match_util.match_isotopic_pattern(
+            mz_array, intensity_array, heavy_iso, tol_ppm=tol_ppm)
+        if abundance_result:
+            _, ms1_score, ms1_cos = abundance_result[0]
         else:
-            mz_delta = None
-        row['ms2_cos'] = best['ms2_cos']
-        row['heavy_match_len'] = best['heavy_match_len']
-        row['heavy_spec_id'] = heavy_spec_id
-        row['actual_heavy_mz'] = actual_heavy_mz
-        row['mz_delta'] = mz_delta
+            ms1_score, ms1_cos = None, None
+
+        # 重标 b/y 离子 (按策略)
+        b_ions, y_ions = ion_util.calc_b_y_ions(
+            sequence, modification, modification_map, charge, False,
+            include_p_shift=include_p_shift)
+        heavy_theo = b_ions + y_ions
+
+        # 候选窗口 (相对实测轻标 m/z, 偏移单位 Da)
+        # min = max(0, silac_shift_mz - 10), max = silac_shift_mz + 10
+        # 用 candidate_array 中已经预过滤过的合集再按策略各自窗口过滤
+        win_min = max(0.0, silac_shift_mz - 10.0)
+        win_max = silac_shift_mz + 10.0
+        if light_mz is not None:
+            mz_lo = light_mz + win_min
+            mz_hi = light_mz + win_max
+            local_candidates = {
+                sid: spec for sid, spec in candidate_array.items()
+                if spec[2] is not None and mz_lo <= spec[2] <= mz_hi
+            }
+        else:
+            local_candidates = candidate_array
+
+        # ms2 打分
+        light_match_len, candidate_results = ms2_match_util.match_ms2_pattern(
+            light_theo, heavy_theo,
+            light_spec_array, local_candidates, tol_ppm)
+
+        expected_heavy_mz = (
+            light_mz + silac_shift_mz if light_mz is not None else None
+        )
+
+        out = {
+            'n_candidates': len(candidate_results),
+            'ms1_score': ms1_score,
+            'ms1_cos': ms1_cos,
+            'expected_heavy_mz': expected_heavy_mz,
+        }
+        if candidate_results:
+            best = candidate_results[0]
+            heavy_spec_id = best['spec_id']
+            actual_heavy_mz = (
+                local_candidates[heavy_spec_id][2]
+                if heavy_spec_id in local_candidates else None
+            )
+            if expected_heavy_mz is not None and actual_heavy_mz is not None:
+                mz_delta = actual_heavy_mz - expected_heavy_mz
+            else:
+                mz_delta = None
+            out.update({
+                'ms2_cos': best['ms2_cos'],
+                'heavy_match_len': best['heavy_match_len'],
+                'heavy_spec_id': heavy_spec_id,
+                'actual_heavy_mz': actual_heavy_mz,
+                'mz_delta': mz_delta,
+            })
+        else:
+            out.update({
+                'ms2_cos': None,
+                'heavy_match_len': None,
+                'heavy_spec_id': None,
+                'actual_heavy_mz': None,
+                'mz_delta': None,
+            })
+        return light_match_len, out
+
+    def _empty_strategy_block():
+        return {
+            'n_candidates': None,
+            'ms1_score': None,
+            'ms1_cos': None,
+            'expected_heavy_mz': None,
+            'ms2_cos': None,
+            'heavy_match_len': None,
+            'heavy_spec_id': None,
+            'actual_heavy_mz': None,
+            'mz_delta': None,
+        }
+
+    # ── fullP 总要算 (P=0 时它即代表 zeroP) ─────────────────────
+    full_light_match_len, full_block = _score_strategy(include_p_shift=True)
+
+    # ── zeroP: 只在 P > 0 时单独算; P=0 时填空 (strategy='shared') ──
+    if p_count > 0:
+        zero_light_match_len, zero_block = _score_strategy(
+            include_p_shift=False)
     else:
-        row['ms2_cos'] = None
-        row['heavy_match_len'] = None
-        row['heavy_spec_id'] = None
-        row['actual_heavy_mz'] = None
-        row['mz_delta'] = None
+        zero_light_match_len = full_light_match_len
+        zero_block = _empty_strategy_block()
+
+    # 两策略的 light_match_len 计算理论上同一组 light b/y (轻标无 SILAC),
+    # 实际应当一致; 取 fullP 端作为代表写入共享字段, 但若不一致则取较大者
+    # 防止偶发数值差导致信息丢失.
+    row['light_match_len'] = max(full_light_match_len, zero_light_match_len)
+
+    # 写入 fullP_* / zeroP_* 字段
+    for k, v in full_block.items():
+        row['fullP_' + k] = v
+    for k, v in zero_block.items():
+        row['zeroP_' + k] = v
 
     return row
 
@@ -232,24 +306,32 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
             mz_array = spec['m/z array']
             intensity_array = spec['intensity array']
 
-            # 理论重标 (全 K + R + P 重标) 相对轻标的 m/z 偏移
+            # 理论重标 m/z 偏移:
+            #   fullP_shift = (K+R + 全 P) / charge   ← 上限基准
+            #   zeroP_shift = (K+R)        / charge   ← 下限基准 (P 不重标时偏移更小)
+            # 因为 fullP_shift ≥ zeroP_shift, 候选窗口必须覆盖两侧 ±10 Da 的并集:
+            #   min = max(0, zeroP_shift - 10)
+            #   max = fullP_shift + 10
+            # multiprocess_row 内部会按各自策略再细分到 fullP / zeroP 候选.
             try:
                 charge_int = int(charge)
             except (TypeError, ValueError):
                 charge_int = 1
             charge_int = max(charge_int, 1)
             n_P = sequence.count('P')
-            theory_shift = (
-                ion_util.silac_add(sequence) +  # K + R
-                n_P * 6.013813                  # P
+            kr_shift = ion_util.silac_add(sequence) / charge_int
+            zero_p_shift = kr_shift
+            full_p_shift = (
+                ion_util.silac_add(sequence) +
+                n_P * 6.013813
             ) / charge_int
 
-            # 候选 ms2 母离子 m/z 窗口:
-            #   [max(light_mz, theory_heavy_mz - 10),  theory_heavy_mz + 10]
-            # 下限做 max(light_mz, ...) 是因为重标永远 >= 轻标, 防止下限滑到轻标以下.
-            # 这里用相对 light_mz 的偏移表示, 由 get_spectra_near_scan_id 加回 target_mz.
-            min_mz_offset = max(0.0, theory_shift - 10.0)
-            max_mz_offset = theory_shift + 10.0
+            # 候选 ms2 母离子 m/z 窗口 (并集):
+            #   [max(light_mz, light_mz + zero_p_shift - 10),
+            #    light_mz + full_p_shift + 10]
+            # 下限做 max(0, ...) 是因为重标永远 >= 轻标, 防止下限滑到轻标以下.
+            min_mz_offset = max(0.0, zero_p_shift - 10.0)
+            max_mz_offset = full_p_shift + 10.0
 
             # 获得相邻的扫描
             target_spec, near_spec = spec_cache.get_spectra_near_scan_id(
