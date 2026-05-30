@@ -144,8 +144,8 @@ class SpectrumCache:
                              实际上限 = target_mass + max_mass_offset
             window:          保留时间窗口 (分钟, ±)
 
-        候选 charge 强制等于 target_charge (函数内强制), 所以
-        neutral mass = pepmass × charge 用同一个 charge 转换.
+        候选不过滤 charge — neutral mass = candidate.pepmass × candidate.charge
+        用候选自己的 charge 转换, 跨 charge 的 SILAC pair 也能正确进入候选.
 
         典型调用 (覆盖 fullP / zeroP 并集, Da 空间):
             zero_p_shift_Da = n_K*6.020132 + n_R*10.008275
@@ -177,8 +177,6 @@ class SpectrumCache:
                 continue
             if int(sid) in self.light_ms2id[file_name]:
                 continue
-            if tot_spec['charge'] != target_charge:
-                continue
             if tot_spec['rt_min'] is None:
                 continue
             dt = abs(tot_spec['rt_min'] - target_time)
@@ -195,8 +193,6 @@ class SpectrumCache:
             if tot_spec is None:
                 continue
             if int(sid) in self.light_ms2id[file_name]:
-                continue
-            if tot_spec['charge'] != target_charge:
                 continue
             if tot_spec['rt_min'] is None:
                 continue

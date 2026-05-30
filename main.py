@@ -87,12 +87,13 @@ def multiprocess_row(row, modification_map,
         heavy_theo = b_ions + y_ions
 
         # 候选窗口 (Da 空间, ±10 Da):
-        #   把候选 m/z 乘 charge 转 neutral mass (Da), 与期望重标 neutral mass 比对.
-        #   |candidate.pepmass × charge - expected_heavy_mass| ≤ 10 Da
+        #   把候选 m/z 乘 候选自己 charge 转 neutral mass (Da),
+        #   与期望重标 neutral mass 比对.
+        #   |candidate.pepmass × candidate.charge - expected_heavy_mass| ≤ 10 Da
         local_candidates = {
             sid: spec for sid, spec in candidate_array.items()
-            if spec[2] is not None
-            and abs(spec[2] * charge_int - expected_heavy_mass_Da) <= 10.0
+            if spec[2] is not None and spec[3] is not None
+            and abs(spec[2] * spec[3] - expected_heavy_mass_Da) <= 10.0
         }
 
         # ms2 打分
@@ -279,13 +280,16 @@ def handle_peptide(pfind_filered_path,
                 target_spec['pepmass'],
             )
 
-            # 候选谱图 dict, key 用 scan_id (int)
+            # 候选谱图 dict, key 用 scan_id (int).
+            # value 4-tuple: (mz_array, intensity_array, pepmass, charge)
+            # 候选不过滤 charge, 转 Da 必须用候选自己的 charge.
             candidate_array = {}
             for spec in near_spec:
                 candidate_array[spec['scan_id']] = (
                     spec['mz_array'],
                     spec['intensity_array'],
                     spec['pepmass'],
+                    spec['charge'],
                 )
 
             # 任务参数与 multiprocess_row 签名对齐: 5 个

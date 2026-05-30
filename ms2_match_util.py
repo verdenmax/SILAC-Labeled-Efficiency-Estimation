@@ -153,13 +153,19 @@ def match_ms2_pattern(light_theo_ions, theo_ions, light_spec_array,
        H[i]: 第 i 个理论 (b/y ion, z) 在重标候选谱图中的实测强度, 没匹配上则 0
        i 遍历全部理论 b/y 离子 × z=1,2
 
+    candidate_array: dict[scan_id, (mz_array, intensity_array, exp_mz, charge)]
+        — 4-tuple, 最后一项是候选 charge (本函数内仅 unpack 但不使用,
+          candidate.charge 由 main 端在 Da 窗口过滤时用).
+
     返回:
         light_match_len: int — 轻标侧实际匹配上的 (ion, z) 数 (只算一次)
         candidate_results: list[dict] — 每个候选谱图一条, 按 ms2_cos 降序:
             [{'spec_id': str, 'ms2_cos': float, 'heavy_match_len': int}, ...]
 
-        早过滤: light_match_len < 4 时返回 (n, []) -> 下游写为 n_candidates=0,
-        最佳候选字段全 None (信号太差打分无意义).
+        早过滤 (对称):
+        1. light_match_len < 4 → 整体跳过, 返回 (n, []), 下游 n_candidates=0.
+        2. 单个候选 heavy_match_len < 4 → 该候选不入 candidate_results
+           (与 light 阈值对称, 防止匹配信号过差的候选混入排序).
     """
 
     (light_mz_array, light_intensity_array, light_exp_mz) = light_spec_array
@@ -176,10 +182,16 @@ def match_ms2_pattern(light_theo_ions, theo_ions, light_spec_array,
     light_match_arr = np.array(light_match_intensity, dtype=float)
 
     candidate_results = []
-    for spec_id, (mz_array, intensity_array, exp_mz) in candidate_array.items():
+    for spec_id, (mz_array, intensity_array, exp_mz, _charge) in \
+            candidate_array.items():
         exp_intensity, matched_mass_shift = extract_experimental_peaks(
             mz_array, intensity_array, theo_ions,
             tol_ppm=tol_ppm)
+
+        heavy_match_len = len(matched_mass_shift)
+        # 与 light_match_len < 4 对称剪枝: 候选自身匹配的 b/y < 4 直接剔除
+        if heavy_match_len < 4:
+            continue
 
         heavy_arr = np.array(exp_intensity, dtype=float)
         total_score = cosine_similarity(light_match_arr, heavy_arr)
@@ -187,7 +199,7 @@ def match_ms2_pattern(light_theo_ions, theo_ions, light_spec_array,
         candidate_results.append({
             'spec_id': spec_id,
             'ms2_cos': float(total_score),
-            'heavy_match_len': len(matched_mass_shift),
+            'heavy_match_len': heavy_match_len,
         })
 
     candidate_results.sort(key=lambda r: r['ms2_cos'], reverse=True)
