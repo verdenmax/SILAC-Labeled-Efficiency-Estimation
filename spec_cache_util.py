@@ -52,12 +52,10 @@ class SpectrumCache:
     def __init__(self, all_spec_file):
         self.all_spec_file = all_spec_file
         self.ms2scanid_to_spec = {}
-        self.light_ms2id = {}
 
         for mgf_file in all_spec_file:
             file_stem = self._get_filename_stem(mgf_file)
             self.ms2scanid_to_spec[file_stem] = self._load_all_mgf(mgf_file)
-            self.light_ms2id[file_stem] = set()
 
     def _get_filename_stem(self, filepath):
         filename = os.path.basename(filepath)
@@ -127,11 +125,6 @@ class SpectrumCache:
     def get_ms2_spec(self, scan_id, file_name):
         return self.ms2scanid_to_spec.get(file_name, {}).get(int(scan_id))
 
-    def add_light_ms2_spec(self, scan_id, file_name):
-        if file_name not in self.light_ms2id:
-            return
-        self.light_ms2id[file_name].add(int(scan_id))
-
     def get_spectra_near_scan_id(self, scan_id, file_name,
                                  min_mass_offset, max_mass_offset, window=0.4):
         """返回扫描号 scan_id 时间前后 window 分钟内、母离子 neutral mass
@@ -146,6 +139,10 @@ class SpectrumCache:
 
         候选不过滤 charge — neutral mass = candidate.pepmass × candidate.charge
         用候选自己的 charge 转换, 跨 charge 的 SILAC pair 也能正确进入候选.
+
+        候选**不排除其它轻标 PSM 的 ms2 谱图**: 是否真是重标由下游
+        ms2 cosine + heavy_match_len ≥ 4 自然区分 (真轻标谱里没有重标
+        b/y 模式, heavy_match_len 会很低被剔除).
 
         典型调用 (覆盖 fullP / zeroP 并集, Da 空间):
             zero_p_shift_Da = n_K*6.020132 + n_R*10.008275
@@ -175,8 +172,6 @@ class SpectrumCache:
             tot_spec = self.get_ms2_spec(sid, file_name)
             if tot_spec is None:
                 continue
-            if int(sid) in self.light_ms2id[file_name]:
-                continue
             if tot_spec['rt_min'] is None:
                 continue
             dt = abs(tot_spec['rt_min'] - target_time)
@@ -191,8 +186,6 @@ class SpectrumCache:
         for sid in range(scan_id + 1, scan_id + 1000):
             tot_spec = self.get_ms2_spec(sid, file_name)
             if tot_spec is None:
-                continue
-            if int(sid) in self.light_ms2id[file_name]:
                 continue
             if tot_spec['rt_min'] is None:
                 continue

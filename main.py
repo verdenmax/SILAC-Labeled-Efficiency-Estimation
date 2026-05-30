@@ -184,15 +184,6 @@ def handle_peptide(pfind_filered_path,
     # 筛选出轻标的行
     df = spec_util.filter_label_light(df)
 
-    # 把所有轻标 ms2 scan_id 注册到 spec_cache,
-    # 这样 get_spectra_near_scan_id 才能真正跳过其他轻标 ms2 谱图,
-    # 避免重标候选里混入其他轻标 PSM.
-    for _, row in df.iterrows():
-        spec_filename, ms2id = (
-            spec_util.pFind_Filtered_FileName_to_scanid_filename(
-                row['File_Name']))
-        spec_cache.add_light_ms2_spec(ms2id, spec_filename)
-
     # 处理 checkpoint
     if os.path.exists(check_point_file):
         with open(check_point_file, 'rb') as f:
