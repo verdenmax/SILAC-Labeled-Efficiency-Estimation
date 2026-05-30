@@ -100,8 +100,14 @@ class SpectrumCache:
                 else:
                     charge_val = int(charge_field[0])
 
-                rt_sec = params.get('rtinseconds', 0.0)
-                rt_min = float(rt_sec) / 60.0
+                rt_sec = params.get('rtinseconds')
+                if rt_sec is None:
+                    logging.warning(
+                        "谱图 scan={} 缺 RTINSECONDS, rt_min 置 None".format(
+                            scan_id))
+                    rt_min = None
+                else:
+                    rt_min = float(rt_sec) / 60.0
 
                 scanid_to_spec[scan_id] = {
                     'scan_id': scan_id,
@@ -166,6 +172,8 @@ class SpectrumCache:
                 continue
             if tot_spec['charge'] != target_charge:
                 continue
+            if tot_spec['rt_min'] is None:
+                continue
             dt = abs(tot_spec['rt_min'] - target_time)
             if dt <= window:
                 if min_mz <= tot_spec['pepmass'] <= max_mz:
@@ -181,6 +189,8 @@ class SpectrumCache:
             if int(sid) in self.light_ms2id[file_name]:
                 continue
             if tot_spec['charge'] != target_charge:
+                continue
+            if tot_spec['rt_min'] is None:
                 continue
             dt = abs(tot_spec['rt_min'] - target_time)
             if dt <= window:
