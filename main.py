@@ -175,7 +175,7 @@ def multiprocess_row(row, modification_map,
     return row
 
 
-def handle_peptide(pfind_filered_path, abundance_threshold,
+def handle_peptide(pfind_filered_path,
                    modificationParser,
                    spec_cache, check_point_file,
                    retent_time_rol, mass_rol,
@@ -183,44 +183,34 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
                    ):
 
     logging.info("处理 {} 文件".format(pfind_filered_path))
-    # 读取文件
     df = pd.read_csv(pfind_filered_path, sep='\t')
 
     # 筛选出轻标的行
     df = spec_util.filter_label_light(df)
 
-    # 把所有轻标 ms2 scan_id 注册到 spec_cache，
-    # 这样 get_spectra_near_scan_id 才能真正跳过其他轻标 ms2 谱图，
-    # 避免重标候选里混入其他轻标 PSM。
+    # 把所有轻标 ms2 scan_id 注册到 spec_cache,
+    # 这样 get_spectra_near_scan_id 才能真正跳过其他轻标 ms2 谱图,
+    # 避免重标候选里混入其他轻标 PSM.
     for _, row in df.iterrows():
         spec_filename, ms2id = (
             spec_util.pFind_Filtered_FileName_to_scanid_filename(
                 row['File_Name']))
         spec_cache.add_light_ms2_spec(ms2id, spec_filename)
 
-    # 处理checkPoint
+    # 处理 checkpoint
     if os.path.exists(check_point_file):
         with open(check_point_file, 'rb') as f:
-            # 是一个列表，每个元素是一个 dict（或 pd.Series.to_dict()）
             processed_rows = pickle.load(f)
     else:
         processed_rows = []
 
-    # 生成已处理的ID集合用于快速判断是否重复
     processed_ids = set(
         row['File_Name'] for row in processed_rows
     )
 
-    # 设置每多少个结点保存一次
     check_point_save_every = 200000
     check_point_count = 0
 
-    # NOTE: 这里开始，进行多进程优化
-    # 考虑清楚一些事情
-    # 从specache之后的进行计算加入多进程
-    # 结果返回 row,row_id
-
-    # 使用 rich 进度条
     with Progress() as progress:
         rich_task_progress = progress.add_task(
             "[cyan]Processing...", total=len(df))
@@ -229,63 +219,29 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
 
         multiprocess_tasks = []
 
-        # 遍历每一行数据，提取序列、母离子质量和修饰，进行计算
         for _, row in df.iterrows():
             filename = row['File_Name']
             modification = row['Modification']
             sequence = row['Sequence']
             charge = row['Charge']
 
-            # NOTE: 由于本地没有存储全部文件，所以在本地运行是需要加上过滤条件
-            # if not filename.startswith("LUMOS2_20230109_XP_DJL_1."):
-            #     continue
-
-            # 计算出当前row对应的唯一id，如果出现过就不进行处理
             row_id = row['File_Name']
 
-            # 跳过处理，之前处理过
             if row_id in processed_ids:
-                progress.update(rich_task_progress,
-                                advance=1)
+                progress.update(rich_task_progress, advance=1)
                 continue
 
-            # 输出seq信息，用于调试
-            # logging.info("handle file_name:{} seq: {} charge: {} modify: {}".format(
-            #     filename, sequence, charge, modification))
-
-            # 跳过处理，跳过不支持的修饰
             if spec_util.check_modify(modification, modificationParser):
-                progress.update(rich_task_progress,
-                                advance=1)
+                progress.update(rich_task_progress, advance=1)
                 continue
 
-            # 计算出修饰的成分
-            modification_composition = spec_util.modification_to_compositon(
-                modification, modificationParser)
-
-            # 计算出修饰的成分
+            # b/y 离子计算需要修饰组成 map
             modification_map = spec_util.modification_to_compositon_map(
                 modification, modificationParser)
 
             # 从文件名中获得谱图号和谱图文件名
             spec_filename, ms2id = (
                 spec_util.pFind_Filtered_FileName_to_scanid_filename(filename))
-
-            # 获得这个对应的ms1谱图
-            ms1_id, spec = spec_cache.get_ms1spectrum_by_ms2scan_id(
-                ms2id, spec_filename)
-
-            # 数据异常时跳过本行，避免下面 spec['m/z array'] 崩溃
-            if spec is None:
-                logging.warning(
-                    "找不到 {} scan={} 对应的 ms1 谱图，跳过该 PSM".format(
-                        spec_filename, ms2id))
-                progress.update(rich_task_progress, advance=1)
-                continue
-
-            # 根据上面获得的spec谱图和 all_abundance_isotopic 进行 谱图match
-            mz_array = spec['m/z array']
-            intensity_array = spec['intensity array']
 
             # 理论重标 m/z 偏移:
             #   fullP_shift = (K+R + 全 P) / charge   ← 上限基准
@@ -307,46 +263,42 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
                 n_P * 6.013813
             ) / charge_int
 
-            # 候选 ms2 母离子 m/z 窗口 (并集):
-            #   [max(light_mz, light_mz + zero_p_shift - 10),
-            #    light_mz + full_p_shift + 10]
-            # 下限做 max(0, ...) 是因为重标永远 >= 轻标, 防止下限滑到轻标以下.
             min_mz_offset = max(0.0, zero_p_shift - 10.0)
             max_mz_offset = full_p_shift + 10.0
 
-            # 获得相邻的扫描
-            target_spec, near_spec = spec_cache.get_spectra_near_scan_id(
-                scan_id=int(ms2id),
-                file_name=spec_filename,
-                min_mz_offset=min_mz_offset,
-                max_mz_offset=max_mz_offset,
-                window=retent_time_rol)
+            # 获得相邻的扫描 (返回扁平 dict)
+            try:
+                target_spec, near_spec = spec_cache.get_spectra_near_scan_id(
+                    scan_id=int(ms2id),
+                    file_name=spec_filename,
+                    min_mz_offset=min_mz_offset,
+                    max_mz_offset=max_mz_offset,
+                    window=retent_time_rol)
+            except ValueError as e:
+                logging.warning(
+                    "找不到 {} scan={} 谱图 ({}), 跳过该 PSM".format(
+                        spec_filename, ms2id, e))
+                progress.update(rich_task_progress, advance=1)
+                continue
 
-            # 添加所有候选的肽段
-            candidate_array = {}
-
-            # 先记录轻标的谱图
+            # 轻标谱图三元组 (mz_array, intensity_array, pepmass)
             light_spec_array = (
-                target_spec['m/z array'], target_spec['intensity array'],
-                (target_spec['precursorList']['precursor'][0]
-                 ['selectedIonList']['selectedIon'][0].get(
-                    'selected ion m/z'))
+                target_spec['mz_array'],
+                target_spec['intensity_array'],
+                target_spec['pepmass'],
             )
 
-            # 记录其他谱图
+            # 候选谱图 dict, key 用 scan_id (int)
+            candidate_array = {}
             for spec in near_spec:
-                candidate_array[spec['id']] = (
-                    spec['m/z array'], spec['intensity array'],
-                    (spec['precursorList']['precursor'][0]
-                     ['selectedIonList']['selectedIon'][0].get(
-                        'selected ion m/z'))
+                candidate_array[spec['scan_id']] = (
+                    spec['mz_array'],
+                    spec['intensity_array'],
+                    spec['pepmass'],
                 )
 
-            # 记录在task数组中
-            multiprocess_tasks.append((row, mz_array, intensity_array,
-                                       modification_map,
-                                       abundance_threshold,
-                                       modification_composition,
+            # 任务参数与 multiprocess_row 签名对齐: 5 个
+            multiprocess_tasks.append((row, modification_map,
                                        light_spec_array, candidate_array,
                                        tol_ppm
                                        ))
@@ -358,36 +310,19 @@ def handle_peptide(pfind_filered_path, abundance_threshold,
             futures = [executor.submit(multiprocess_row, *task)
                        for task in multiprocess_tasks]
 
-            # 循环future 获得每个运算得到的结果
             for future in as_completed(futures):
                 row = future.result()
 
-                filename = row['File_Name']
-
-                # 获得存储的文件名
-                # spec_filename, ms2id = spec_util.pFind_Filtered_FileName_to_scanid_filename(
-                #     filename)
-
-                # spec_id = row['Scan_No']
-                #
-                # if not spec_info[0] is None:
-                #     spec_cache.add_spec(spec_filename, spec_info, spec_id)
-
-                # NOTE:在future的循环中
                 processed_rows.append(row)
                 check_point_count += 1
 
-                # 当循环到一定次数，写入数据
                 if check_point_count % check_point_save_every == 0:
                     progress.update(rich_task_progress,
                                     advance=check_point_save_every)
                     with open(check_point_file, 'wb') as f:
                         pickle.dump(processed_rows, f)
 
-        # 保存生成的假谱图文件
-        # spec_cache.save_result()
-
-        # 最后一次，更新剩余的
+        # 最后一次, 更新剩余的
         progress.update(rich_task_progress,
                         advance=check_point_count % check_point_save_every)
 
