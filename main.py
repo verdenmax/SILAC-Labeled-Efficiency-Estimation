@@ -15,7 +15,6 @@ import multiprocessing
 import spec_util
 import modify_util
 import spec_cache_util
-import spec_match_util
 import ion_util
 import ms2_match_util
 
@@ -28,10 +27,7 @@ import ms2_match_util
 
 
 # NOTE: 多进程，处理这一行的数据
-def multiprocess_row(row, mz_array, intensity_array,
-                     modification_map,
-                     abundance_threshold,
-                     modification_composition,
+def multiprocess_row(row, modification_map,
                      light_spec_array,
                      candidate_array, tol_ppm
                      ):
@@ -42,8 +38,8 @@ def multiprocess_row(row, mz_array, intensity_array,
         light_match_len  - 轻标谱图中实测匹配到的 b/y 离子数
         strategy         - 'distinct' (P>0 两策略不同) / 'shared' (P=0 两策略等价)
 
-    输出 fullP_* / zeroP_* 各 9 字段:
-        n_candidates / ms1_score / ms1_cos / expected_heavy_mz / ms2_cos /
+    输出 fullP_* / zeroP_* 各 7 字段:
+        n_candidates / expected_heavy_mz / ms2_cos /
         heavy_match_len / heavy_spec_id / actual_heavy_mz / mz_delta
 
     P == 0 时, fullP 与 zeroP 数学上完全相同 (没 P 可重标),
@@ -54,7 +50,7 @@ def multiprocess_row(row, mz_array, intensity_array,
     charge = row['Charge']
     modification = row['Modification']
 
-    # 轻标母离子实测 m/z (selected ion m/z, 已除过 charge)
+    # 轻标母离子实测 m/z (来自 MGF PEPMASS)
     light_mz = light_spec_array[2]
     try:
         charge_int = int(charge)
@@ -80,17 +76,6 @@ def multiprocess_row(row, mz_array, intensity_array,
             ion_util.silac_add(sequence) +
             (p_count * 6.013813 if include_p_shift else 0.0)
         ) / charge_int
-
-        # ms1 同位素分布 + ms1 打分
-        heavy_iso = spec_util.calc_peptide_isotopic_mass(
-            sequence, modification, charge, abundance_threshold,
-            modification_composition, include_p_shift=include_p_shift)
-        abundance_result = spec_match_util.match_isotopic_pattern(
-            mz_array, intensity_array, heavy_iso, tol_ppm=tol_ppm)
-        if abundance_result:
-            _, ms1_score, ms1_cos = abundance_result[0]
-        else:
-            ms1_score, ms1_cos = None, None
 
         # 重标 b/y 离子 (按策略)
         b_ions, y_ions = ion_util.calc_b_y_ions(
@@ -124,8 +109,6 @@ def multiprocess_row(row, mz_array, intensity_array,
 
         out = {
             'n_candidates': len(candidate_results),
-            'ms1_score': ms1_score,
-            'ms1_cos': ms1_cos,
             'expected_heavy_mz': expected_heavy_mz,
         }
         if candidate_results:
@@ -159,8 +142,6 @@ def multiprocess_row(row, mz_array, intensity_array,
     def _empty_strategy_block():
         return {
             'n_candidates': None,
-            'ms1_score': None,
-            'ms1_cos': None,
             'expected_heavy_mz': None,
             'ms2_cos': None,
             'heavy_match_len': None,
