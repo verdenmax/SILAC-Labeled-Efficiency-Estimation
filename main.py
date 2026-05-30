@@ -362,9 +362,6 @@ def main():
 
     # 希望处理的文件路径
     pfind_filered_path = config['config']['pfind_filered_path']
-    # 丰度的门槛 abundance_threshold
-    abundance_threshold = config.getfloat(
-        'config', 'abundance_threshold', fallback=0.01)
 
     # 持久化数据，保存中间结果
     check_point_file = config['config']['check_point_file']
@@ -378,7 +375,7 @@ def main():
     tol_ppm = config.getfloat('config', 'tol_ppm', fallback=20)
 
     # 进行处理肽段
-    results_df = handle_peptide(pfind_filered_path, abundance_threshold,
+    results_df = handle_peptide(pfind_filered_path,
                                 modificationParser,
                                 spec_cache, check_point_file,
                                 retent_time_rol, mass_rol,
