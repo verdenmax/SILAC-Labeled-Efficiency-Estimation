@@ -21,7 +21,7 @@ import ms2_match_util
 # 主要思路 (MGF + ms2-only)
 # 先过滤出所有的轻标 PSM (Label 含 1|), 输入 MGF (无 ms1)
 # 对每条 PSM 同时跑两套打分: fullP (P 全部带 SILAC C6 重标) 与 zeroP (P 全部不带)
-# 用 +SILAC m/z 偏移在同一 MGF 内开候选窗口, 比理论 heavy b/y 与候选谱图的 ms2 cosine
+# 用 +SILAC neutral mass 偏移 (Da, 不除 charge) 在同一 MGF 内开候选窗口, 比理论 heavy b/y 与候选谱图的 ms2 cosine
 # 取每套策略下 cosine 最佳的候选作为重标谱图; 同时输出 fullP_* / zeroP_* 7 字段
 # 末尾按 strategy 标记 ('distinct' / 'shared') 区分 P>0 / P=0 两种情形
 
@@ -71,11 +71,14 @@ def multiprocess_row(row, modification_map,
 
     # ── 局部 helper: 对一个策略 (fullP 或 zeroP) 跑完整打分 ──
     def _score_strategy(include_p_shift):
-        # SILAC m/z 偏移
-        silac_shift_mz = (
+        # SILAC mass shift (Da, 不除 charge)
+        silac_shift_Da = (
             ion_util.silac_add(sequence) +
             (p_count * 6.013813 if include_p_shift else 0.0)
-        ) / charge_int
+        )
+        # 期望重标 neutral mass (Da) = 轻标 neutral mass + SILAC shift
+        # candidate 与 light 同 charge_int (上游 spec_cache_util 已强制)
+        expected_heavy_mass_Da = light_mz * charge_int + silac_shift_Da
 
         # 重标 b/y 离子 (按策略)
         b_ions, y_ions = ion_util.calc_b_y_ions(
@@ -83,16 +86,13 @@ def multiprocess_row(row, modification_map,
             include_p_shift=include_p_shift)
         heavy_theo = b_ions + y_ions
 
-        # 候选窗口 (相对实测轻标 m/z, 偏移单位 Da)
-        # min = max(0, silac_shift_mz - 10), max = silac_shift_mz + 10
-        # 用 candidate_array 中已经预过滤过的合集再按策略各自窗口过滤
-        win_min = max(0.0, silac_shift_mz - 10.0)
-        win_max = silac_shift_mz + 10.0
-        mz_lo = light_mz + win_min
-        mz_hi = light_mz + win_max
+        # 候选窗口 (Da 空间, ±10 Da):
+        #   把候选 m/z 乘 charge 转 neutral mass (Da), 与期望重标 neutral mass 比对.
+        #   |candidate.pepmass × charge - expected_heavy_mass| ≤ 10 Da
         local_candidates = {
             sid: spec for sid, spec in candidate_array.items()
-            if spec[2] is not None and mz_lo <= spec[2] <= mz_hi
+            if spec[2] is not None
+            and abs(spec[2] * charge_int - expected_heavy_mass_Da) <= 10.0
         }
 
         # ms2 打分
@@ -100,9 +100,7 @@ def multiprocess_row(row, modification_map,
             light_theo, heavy_theo,
             light_spec_array, local_candidates, tol_ppm)
 
-        expected_heavy_mz = (
-            light_mz + silac_shift_mz if light_mz is not None else None
-        )
+        expected_heavy_mz = light_mz + silac_shift_Da / charge_int
 
         out = {
             'n_candidates': len(candidate_results),
@@ -240,12 +238,12 @@ def handle_peptide(pfind_filered_path,
             spec_filename, ms2id = (
                 spec_util.pFind_Filtered_FileName_to_scanid_filename(filename))
 
-            # 理论重标 m/z 偏移:
-            #   fullP_shift = (K+R + 全 P) / charge   ← 上限基准
-            #   zeroP_shift = (K+R)        / charge   ← 下限基准 (P 不重标时偏移更小)
-            # 因为 fullP_shift ≥ zeroP_shift, 候选窗口必须覆盖两侧 ±10 Da 的并集:
-            #   min = max(0, zeroP_shift - 10)
-            #   max = fullP_shift + 10
+            # 理论重标 SILAC mass shift (Da, 不除 charge):
+            #   zero_p_shift_Da = n_K × 6.020132 + n_R × 10.008275  (P 不带)
+            #   full_p_shift_Da = zero_p_shift_Da + n_P × 6.013813  (P 全带)
+            # 候选 neutral mass 窗口 (Da) 必须覆盖两策略并集:
+            #   下限 = light_neutral_mass + max(0, zero_p_shift_Da - 10)
+            #   上限 = light_neutral_mass + full_p_shift_Da + 10
             # multiprocess_row 内部会按各自策略再细分到 fullP / zeroP 候选.
             try:
                 charge_int = int(charge)
@@ -253,23 +251,19 @@ def handle_peptide(pfind_filered_path,
                 charge_int = 1
             charge_int = max(charge_int, 1)
             n_P = sequence.count('P')
-            kr_shift = ion_util.silac_add(sequence) / charge_int
-            zero_p_shift = kr_shift
-            full_p_shift = (
-                ion_util.silac_add(sequence) +
-                n_P * 6.013813
-            ) / charge_int
+            zero_p_shift_Da = ion_util.silac_add(sequence)
+            full_p_shift_Da = zero_p_shift_Da + n_P * 6.013813
 
-            min_mz_offset = max(0.0, zero_p_shift - 10.0)
-            max_mz_offset = full_p_shift + 10.0
+            min_mass_offset = max(0.0, zero_p_shift_Da - 10.0)
+            max_mass_offset = full_p_shift_Da + 10.0
 
             # 获得相邻的扫描 (返回扁平 dict)
             try:
                 target_spec, near_spec = spec_cache.get_spectra_near_scan_id(
                     scan_id=int(ms2id),
                     file_name=spec_filename,
-                    min_mz_offset=min_mz_offset,
-                    max_mz_offset=max_mz_offset,
+                    min_mass_offset=min_mass_offset,
+                    max_mass_offset=max_mass_offset,
                     window=retent_time_rol)
             except ValueError as e:
                 logging.warning(

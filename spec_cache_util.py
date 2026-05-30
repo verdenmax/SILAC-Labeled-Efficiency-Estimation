@@ -133,19 +133,25 @@ class SpectrumCache:
         self.light_ms2id[file_name].add(int(scan_id))
 
     def get_spectra_near_scan_id(self, scan_id, file_name,
-                                 min_mz_offset, max_mz_offset, window=0.4):
-        """返回扫描号 scan_id 时间前后 window 分钟内、母离子 m/z 落入指定窗口的所有谱图.
+                                 min_mass_offset, max_mass_offset, window=0.4):
+        """返回扫描号 scan_id 时间前后 window 分钟内、母离子 neutral mass
+        落入指定窗口的所有谱图.
 
         参数:
-            min_mz_offset: 相对 target pepmass 的最小偏移 (Da). 实际下限 = target_mz + min_mz_offset
-            max_mz_offset: 相对 target pepmass 的最大偏移 (Da). 实际上限 = target_mz + max_mz_offset
-            window:        保留时间窗口 (分钟, ±)
+            min_mass_offset: 相对 target neutral mass 的最小偏移 (Da).
+                             实际下限 = target_mass + min_mass_offset
+            max_mass_offset: 相对 target neutral mass 的最大偏移 (Da).
+                             实际上限 = target_mass + max_mass_offset
+            window:          保留时间窗口 (分钟, ±)
 
-        典型调用 (覆盖 fullP / zeroP 并集):
-            zero_p_shift = (n_K*6.020132 + n_R*10.008275) / charge
-            full_p_shift = (n_K*6.020132 + n_R*10.008275 + n_P*6.013813) / charge
-            min_mz_offset = max(0, zero_p_shift - 10)
-            max_mz_offset = full_p_shift + 10
+        候选 charge 强制等于 target_charge (函数内强制), 所以
+        neutral mass = pepmass × charge 用同一个 charge 转换.
+
+        典型调用 (覆盖 fullP / zeroP 并集, Da 空间):
+            zero_p_shift_Da = n_K*6.020132 + n_R*10.008275
+            full_p_shift_Da = zero_p_shift_Da + n_P*6.013813
+            min_mass_offset = max(0, zero_p_shift_Da - 10)
+            max_mass_offset = full_p_shift_Da + 10
         """
         target_spec = self.get_ms2_spec(scan_id, file_name)
         if target_spec is None:
@@ -155,8 +161,9 @@ class SpectrumCache:
         target_mz = target_spec['pepmass']
         target_charge = target_spec['charge']
 
-        min_mz = target_mz + min_mz_offset
-        max_mz = target_mz + max_mz_offset
+        target_mass = target_mz * target_charge
+        min_mass = target_mass + min_mass_offset
+        max_mass = target_mass + max_mass_offset
 
         if target_time is None:
             raise ValueError(f"扫描号 {scan_id} 无扫描时间信息")
@@ -176,7 +183,8 @@ class SpectrumCache:
                 continue
             dt = abs(tot_spec['rt_min'] - target_time)
             if dt <= window:
-                if min_mz <= tot_spec['pepmass'] <= max_mz:
+                cand_mass = tot_spec['pepmass'] * tot_spec['charge']
+                if min_mass <= cand_mass <= max_mass:
                     result.append(tot_spec)
             else:
                 break
@@ -194,7 +202,8 @@ class SpectrumCache:
                 continue
             dt = abs(tot_spec['rt_min'] - target_time)
             if dt <= window:
-                if min_mz <= tot_spec['pepmass'] <= max_mz:
+                cand_mass = tot_spec['pepmass'] * tot_spec['charge']
+                if min_mass <= cand_mass <= max_mass:
                     result.append(tot_spec)
             else:
                 break
