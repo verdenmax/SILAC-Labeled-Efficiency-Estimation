@@ -144,7 +144,7 @@ def i2_normalize(intensity_array):
 
 
 def match_ms2_pattern(light_theo_ions, theo_ions, light_spec_array,
-                      candidate_array, tol_ppm=20, param_K=0.8):
+                      candidate_array, tol_ppm=20):
     """
     对所有重标候选谱图分别打 ms2 cosine 分, 返回按分数降序的完整列表.
 

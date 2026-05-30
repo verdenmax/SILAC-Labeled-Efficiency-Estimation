@@ -174,7 +174,7 @@ def multiprocess_row(row, modification_map,
 def handle_peptide(pfind_filered_path,
                    modificationParser,
                    spec_cache, check_point_file,
-                   retent_time_rol, mass_rol,
+                   retent_time_rol,
                    tol_ppm
                    ):
 
@@ -352,8 +352,6 @@ def main():
     # 持久化数据，保存中间结果
     check_point_file = config['config']['check_point_file']
 
-    # 寻找重标肽段时允许质量相差多少
-    mass_rol = config.getfloat('config', 'mass_rol', fallback=20)
     # 寻找重标肽段时允许保留时间相差多少
     retent_time_rol = config.getfloat(
         'config', 'retent_time_rol', fallback=0.2)
@@ -364,7 +362,7 @@ def main():
     results_df = handle_peptide(pfind_filered_path,
                                 modificationParser,
                                 spec_cache, check_point_file,
-                                retent_time_rol, mass_rol,
+                                retent_time_rol,
                                 tol_ppm
                                 )
 
