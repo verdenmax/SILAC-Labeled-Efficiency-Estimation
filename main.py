@@ -18,12 +18,12 @@ import spec_cache_util
 import ion_util
 import ms2_match_util
 
-# 主要思路
-# 先过滤出所有的轻标肽段
-# 对于每个肽段，生成其母离子同位素峰簇
-# 然后枚举C原子重标的比例，生成多组同位素峰簇
-# 然后在MS1比较，那个峰簇匹配更好
-# 这样就生成了所有的轻标和对应的重标信息了
+# 主要思路 (MGF + ms2-only)
+# 先过滤出所有的轻标 PSM (Label 含 1|), 输入 MGF (无 ms1)
+# 对每条 PSM 同时跑两套打分: fullP (P 全部带 SILAC C6 重标) 与 zeroP (P 全部不带)
+# 用 +SILAC m/z 偏移在同一 MGF 内开候选窗口, 比理论 heavy b/y 与候选谱图的 ms2 cosine
+# 取每套策略下 cosine 最佳的候选作为重标谱图; 同时输出 fullP_* / zeroP_* 7 字段
+# 末尾按 strategy 标记 ('distinct' / 'shared') 区分 P>0 / P=0 两种情形
 
 
 # NOTE: 多进程，处理这一行的数据
@@ -88,15 +88,12 @@ def multiprocess_row(row, modification_map,
         # 用 candidate_array 中已经预过滤过的合集再按策略各自窗口过滤
         win_min = max(0.0, silac_shift_mz - 10.0)
         win_max = silac_shift_mz + 10.0
-        if light_mz is not None:
-            mz_lo = light_mz + win_min
-            mz_hi = light_mz + win_max
-            local_candidates = {
-                sid: spec for sid, spec in candidate_array.items()
-                if spec[2] is not None and mz_lo <= spec[2] <= mz_hi
-            }
-        else:
-            local_candidates = candidate_array
+        mz_lo = light_mz + win_min
+        mz_hi = light_mz + win_max
+        local_candidates = {
+            sid: spec for sid, spec in candidate_array.items()
+            if spec[2] is not None and mz_lo <= spec[2] <= mz_hi
+        }
 
         # ms2 打分
         light_match_len, candidate_results = ms2_match_util.match_ms2_pattern(

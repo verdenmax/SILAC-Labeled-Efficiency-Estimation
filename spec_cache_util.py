@@ -41,8 +41,8 @@ class SpectrumCache:
         {
             'scan_id': int,
             'title': str,
-            'mz_array': list[float],
-            'intensity_array': list[float],
+            'mz_array': ndarray[float],
+            'intensity_array': ndarray[float],
             'rt_min': float,
             'pepmass': float,
             'charge': int,
