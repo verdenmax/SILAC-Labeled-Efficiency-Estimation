@@ -149,3 +149,55 @@ def test_none_scan_no_skips_not_crash():
     row = _row('AAPGK', 2, 1000.0, None, 20, None)
     res = fit_psm(row, StubReader({}))
     assert res.skip_reason == 'light_ms2_not_found'
+
+
+def test_light_ms1_not_found_skips():
+    # 轻标 MS2 的 precursor 指向不存在的 MS1
+    seq, z, mh = 'AAPGK', 2, 1000.0
+    specs = {10: _ms2(10, 99, z)}  # precursor=99 不存在
+    res = fit_psm(_row(seq, z, mh, 10, 20, None), StubReader(specs))
+    assert res.skip_reason == 'light_ms1_not_found'
+
+
+def test_light_envelope_empty_skips():
+    # 轻标 MS1 无任何匹配峰 → v_light 全 0
+    seq, z, mh = 'AAPGK', 2, 1000.0
+    specs = {10: _ms2(10, 1, z), 1: _ms1(1, [9999.0], [100.0])}
+    res = fit_psm(_row(seq, z, mh, 10, 20, None), StubReader(specs))
+    assert res.skip_reason == 'light_envelope_empty'
+
+
+def _good_light(specs, mh=1000.0, z=2):
+    light_mz = _light_centers(mh, z)
+    light_in = [100.0, 50.0, 20.0, 8.0, 3.0, 1.0]
+    specs[10] = _ms2(10, 1, z)
+    specs[1] = _ms1(1, light_mz, light_in)
+    return specs
+
+
+def test_heavy_ms2_not_found_skips():
+    # 轻标正常, 但 fullP/zeroP 重标 MS2 都查不到
+    specs = _good_light({})
+    res = fit_psm(_row('AAPGK', 2, 1000.0, 10, 77, 88), StubReader(specs))
+    assert res.skip_reason == 'heavy_ms2_not_found'
+
+
+def test_heavy_precursor_zero_skips():
+    specs = _good_light({})
+    specs[20] = _ms2(20, 0, 2)  # 重标 MS2 precursor=0
+    res = fit_psm(_row('AAPGK', 2, 1000.0, 10, 20, None), StubReader(specs))
+    assert res.skip_reason == 'heavy_precursor_zero'
+
+
+def test_heavy_ms1_not_found_skips():
+    specs = _good_light({})
+    specs[20] = _ms2(20, 99, 2)  # 重标 precursor 指向不存在 MS1
+    res = fit_psm(_row('AAPGK', 2, 1000.0, 10, 20, None), StubReader(specs))
+    assert res.skip_reason == 'heavy_ms1_not_found'
+
+
+def test_self_scan_conflict_skips():
+    # 重标 spec_id == 轻标 Scan_No → 单套自比, 无其它候选 → 整条 skip
+    specs = _good_light({})
+    res = fit_psm(_row('AAPGK', 2, 1000.0, 10, 10, None), StubReader(specs))
+    assert res.skip_reason == 'self_scan_conflict'

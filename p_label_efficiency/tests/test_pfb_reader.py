@@ -61,3 +61,31 @@ def test_wrong_intensity_dtype_raises(tmp_path):
     p = _make(tmp_path)
     with _pytest.raises(ValueError):
         PfbReader(p, intensity_dtype='f')
+
+
+def test_float_intensity_decoded_correctly(tmp_path):
+    # 文件按 float(4字节) 写, 用 intensity_dtype='f' 打开 → 强度正确解码
+    p = os.path.join(tmp_path, "f.pfb")
+    build_pfb(p, [
+        {'scan': 1, 'ms_level': 1, 'rt': 10.0,
+         'mz': [400.0, 401.0], 'intensity': [5.0, 6.0]},
+        {'scan': 2, 'ms_level': 1, 'rt': 10.1,
+         'mz': [500.0], 'intensity': [7.0]},
+    ], inten_dtype='f')
+    r = PfbReader(p, intensity_dtype='f')
+    s = r.get_spectrum(1)
+    assert np.allclose(s.mz_array, [400.0, 401.0])
+    assert np.allclose(s.intensity_array, [5.0, 6.0])
+
+
+def test_wrong_dtype_caught_when_first_spectrum_empty(tmp_path):
+    # 首张谱空(pnum=0), 第二张非空; 用错 dtype 仍应在第二张谱被发现
+    p = os.path.join(tmp_path, "e.pfb")
+    build_pfb(p, [
+        {'scan': 1, 'ms_level': 1, 'rt': 10.0, 'mz': [], 'intensity': []},
+        {'scan': 2, 'ms_level': 1, 'rt': 10.1,
+         'mz': [400.0, 401.0], 'intensity': [5.0, 6.0]},
+    ], inten_dtype='d')
+    import pytest as _pytest
+    with _pytest.raises(ValueError):
+        PfbReader(p, intensity_dtype='f')

@@ -17,7 +17,7 @@ def _ms2_property(scan, rt, charge, mh, precursor_scan, mono_mz):
             f"{precursor_scan}\t0.0\t0.0\t{mono_mz:.6f}")
 
 
-def build_pfb(path, spectra):
+def build_pfb(path, spectra, inten_dtype='d'):
     """写一个 PFB 文件.
 
     Args:
@@ -28,6 +28,7 @@ def build_pfb(path, spectra):
              # MS2 only:
              'charge':int, 'mh':float, 'precursor_scan':int, 'mono_mz':float}
             必须按 scan == 1,2,3,... 连续升序给出.
+        inten_dtype: intensity 字宽, 'd'=double(默认) / 'f'=float.
     """
     blobs = []          # 每张谱的字节
     for sp in spectra:
@@ -40,7 +41,7 @@ def build_pfb(path, spectra):
         pnum = len(sp['mz'])
         body = struct.pack('i', len(prop_b)) + prop_b + struct.pack('i', pnum)
         body += struct.pack(f'{pnum}d', *sp['mz'])
-        body += struct.pack(f'{pnum}d', *sp['intensity'])
+        body += struct.pack(f'{pnum}{inten_dtype}', *sp['intensity'])
         blobs.append(body)
 
     n = len(blobs)

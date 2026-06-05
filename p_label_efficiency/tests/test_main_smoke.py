@@ -91,3 +91,52 @@ def test_bad_row_does_not_abort_batch(tmp_path):
     m.run(cfg)  # 不抛异常
     res = pd.read_csv(out)
     assert res.loc[0, 'skip_reason'] == 'fit_error'
+
+
+def test_corrupt_pfb_does_not_abort_batch(tmp_path):
+    # 一个损坏的 PFB 不应中止整批, 该 raw 的行记 pfb_open_error, 仍写出 csv
+    pfb_dir = os.path.join(tmp_path, 'pfb')
+    os.makedirs(pfb_dir)
+    # 写一个截断的非法 PFB
+    with open(os.path.join(pfb_dir, 'BAD.pfb'), 'wb') as f:
+        f.write(b'\x00\x00\x00\x00\x00\x00')  # 不足 header
+    csv_in = os.path.join(tmp_path, 'in.csv')
+    pd.DataFrame([
+        {'File_Name': 'BAD.1.1.2.0.dta', 'Scan_No': 1, 'Exp.MH+': 1000.0,
+         'Charge': 2, 'Sequence': 'AAPGK', 'Modification': '',
+         'fullP_heavy_spec_id': 2, 'zeroP_heavy_spec_id': ''},
+    ]).to_csv(csv_in, index=False)
+    out = os.path.join(tmp_path, 'out.csv')
+    cfg = configparser.ConfigParser(inline_comment_prefixes=(';',))
+    cfg.read_dict({
+        'input': {'silac_csv': csv_in},
+        'pfb': {'dir': pfb_dir, 'filename_pattern': '{raw}.pfb',
+                'intensity_dtype': 'd'},
+        'envelope': {'n_peaks': '6', 'tol_ppm': '20.0'},
+        'output': {'outfile': out},
+    })
+    m.run(cfg)  # 不抛异常
+    res = pd.read_csv(out)
+    assert res.loc[0, 'skip_reason'] == 'pfb_open_error'
+
+
+def test_missing_filename_column_no_abort(tmp_path):
+    # File_Name 列缺失不应使整批崩溃
+    csv_in = os.path.join(tmp_path, 'in2.csv')
+    pd.DataFrame([
+        {'Scan_No': 1, 'Exp.MH+': 1000.0, 'Charge': 2, 'Sequence': 'AAPGK',
+         'Modification': '', 'fullP_heavy_spec_id': 2,
+         'zeroP_heavy_spec_id': ''},
+    ]).to_csv(csv_in, index=False)
+    out = os.path.join(tmp_path, 'out2.csv')
+    cfg = configparser.ConfigParser(inline_comment_prefixes=(';',))
+    cfg.read_dict({
+        'input': {'silac_csv': csv_in},
+        'pfb': {'dir': os.path.join(tmp_path, 'nopfb'),
+                'filename_pattern': '{raw}.pfb', 'intensity_dtype': 'd'},
+        'envelope': {'n_peaks': '6', 'tol_ppm': '20.0'},
+        'output': {'outfile': out},
+    })
+    m.run(cfg)  # 不抛异常
+    res = pd.read_csv(out)
+    assert len(res) == 1

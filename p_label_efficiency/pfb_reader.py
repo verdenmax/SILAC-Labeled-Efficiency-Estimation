@@ -33,7 +33,11 @@ class PfbReader:
         self.intensity_dtype = intensity_dtype  # 'd'=double(默认) / 'f'=float
         self._inten_size = struct.calcsize(intensity_dtype)
         self._f = open(path, 'rb')
-        self._scan_to_addr = self._load_index()
+        try:
+            self._scan_to_addr = self._load_index()
+        except Exception:
+            self._f.close()  # 构造失败不泄漏句柄
+            raise
 
     def _load_index(self):
         f = self._f
@@ -43,12 +47,11 @@ class PfbReader:
         total = struct.unpack('i', f.read(4))[0]
         f.seek(addr_list_addr, os.SEEK_SET)
         addr_list = struct.unpack(f'{total}q', f.read(total * 8))
-        # 启动期校验 intensity 字宽: 第一张谱按当前 dtype 解析出的结束偏移
-        # 必须等于下一张谱起始 (或 footer 起始). 不符说明 intensity_dtype
+        # 启动期校验 intensity 字宽: 对**首个非空谱** (pnum>0) 按当前 dtype 解析出的
+        # 结束偏移须等于下一张谱起始 (或 footer 起始). 不符说明 intensity_dtype
         # 选错 (double vs float), 立即报错而非静默读垃圾 (spec §4.1/§8.1).
-        if total > 0:
-            expected_end = addr_list[1] if total > 1 else addr_list_addr
-            self._validate_intensity_dtype(addr_list[0], expected_end)
+        # 跳过 pnum==0 的谱 (其字节数与 dtype 无关, 无法借此判别).
+        self._validate_intensity_dtype(addr_list, addr_list_addr)
         # 默认按 scan == index+1; 但用每张谱 property 的 Scan 字段建真实映射,
         # 不依赖连续假设 (spec 安全补丁).
         mapping = {}
@@ -57,19 +60,29 @@ class PfbReader:
             mapping[scan] = addr
         return mapping
 
-    def _validate_intensity_dtype(self, addr, expected_end):
+    def _validate_intensity_dtype(self, addr_list, addr_list_addr):
+        total = len(addr_list)
+        for i, addr in enumerate(addr_list):
+            plen, pnum = self._peek_plen_pnum(addr)
+            if pnum == 0:
+                continue  # 空谱无法判别字宽
+            expected_end = addr_list[i + 1] if i + 1 < total else addr_list_addr
+            computed_end = (addr + 4 + plen + 4
+                            + pnum * 8 + pnum * self._inten_size)
+            if computed_end != expected_end:
+                raise ValueError(
+                    f"PFB intensity 字宽校验失败 (intensity_dtype={self.intensity_dtype!r}): "
+                    f"谱(addr={addr})解析结束偏移 {computed_end} != 预期 {expected_end}. "
+                    f"请检查 config.ini 的 [pfb] intensity_dtype (d=double / f=float).")
+            return  # 首个非空谱通过即可
+
+    def _peek_plen_pnum(self, addr):
         f = self._f
         f.seek(addr, os.SEEK_SET)
         plen = struct.unpack('i', f.read(4))[0]
         f.seek(plen, os.SEEK_CUR)
         pnum = struct.unpack('i', f.read(4))[0]
-        computed_end = (addr + 4 + plen + 4
-                        + pnum * 8 + pnum * self._inten_size)
-        if computed_end != expected_end:
-            raise ValueError(
-                f"PFB intensity 字宽校验失败 (intensity_dtype={self.intensity_dtype!r}): "
-                f"首张谱解析结束偏移 {computed_end} != 预期 {expected_end}. "
-                f"请检查 config.ini 的 [pfb] intensity_dtype (d=double / f=float).")
+        return plen, pnum
 
     def _peek_scan(self, addr):
         f = self._f

@@ -98,7 +98,8 @@ python3 main.py --configpath ./config.ini
 `light_ms2_not_found` · `light_precursor_zero` · `light_ms1_not_found` ·
 `light_envelope_empty` · `light_mono_missing` · `heavy_ms2_not_found` ·
 `heavy_precursor_zero` · `heavy_ms1_not_found` · `self_scan_conflict` ·
-`n_P_zero` · `pfb_not_found` (整张 PFB 缺) · `fit_error` (单行异常, 不中止整批)
+`n_P_zero` · `pfb_not_found` (整张 PFB 缺) · `pfb_open_error` (PFB 损坏/字宽错配) ·
+`fit_error` (单行异常, 不中止整批)
 
 ### 3.4 输出列 (追加在 SILAC_mix.csv 字段后)
 
@@ -109,7 +110,7 @@ python3 main.py --configpath ./config.ini
 
 ```bash
 make plabel        # 即 python3 -m p_label_efficiency.main --configpath p_label_efficiency/config.ini
-make test-plabel   # 跑单元测试 (25 passed)
+make test-plabel   # 跑单元测试 (35 passed)
 ```
 
 配置见 `p_label_efficiency/config.ini`:
