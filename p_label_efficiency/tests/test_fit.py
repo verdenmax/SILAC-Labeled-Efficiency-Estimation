@@ -142,3 +142,10 @@ def test_picks_higher_cosine_source():
     res = fit_psm(row, StubReader(specs))
     assert res.heavy_source == 'fullP'
     assert res.heavy_ms1_scan == 2
+
+
+def test_none_scan_no_skips_not_crash():
+    # Scan_No 为空 → 不抛 TypeError, 记 light_ms2_not_found
+    row = _row('AAPGK', 2, 1000.0, None, 20, None)
+    res = fit_psm(row, StubReader({}))
+    assert res.skip_reason == 'light_ms2_not_found'

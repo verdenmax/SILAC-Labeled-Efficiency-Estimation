@@ -68,19 +68,26 @@ def run(config):
                 res_d['skip_reason'] = 'pfb_not_found'
                 res_d['n_P'] = str(row_d.get('Sequence', '')).count('P')
             else:
-                res = fit_psm(row_d, reader, n_envelope=n_peaks,
-                              tol_ppm=tol_ppm)
-                res_d = {
-                    'light_ms1_scan': res.light_ms1_scan,
-                    'heavy_ms1_scan': res.heavy_ms1_scan,
-                    'heavy_source': res.heavy_source,
-                    'light_envelope': _fmt_floats(res.light_envelope),
-                    'n_P': res.n_P,
-                    'cosine_curve': _fmt_floats(res.cosine_curve),
-                    'k_best': res.k_best,
-                    'p_efficiency': res.p_efficiency,
-                    'skip_reason': res.skip_reason,
-                }
+                try:
+                    res = fit_psm(row_d, reader, n_envelope=n_peaks,
+                                  tol_ppm=tol_ppm)
+                    res_d = {
+                        'light_ms1_scan': res.light_ms1_scan,
+                        'heavy_ms1_scan': res.heavy_ms1_scan,
+                        'heavy_source': res.heavy_source,
+                        'light_envelope': _fmt_floats(res.light_envelope),
+                        'n_P': res.n_P,
+                        'cosine_curve': _fmt_floats(res.cosine_curve),
+                        'k_best': res.k_best,
+                        'p_efficiency': res.p_efficiency,
+                        'skip_reason': res.skip_reason,
+                    }
+                except Exception as e:  # 单行异常不可中止整批 (spec §6)
+                    logging.warning("行 fit 失败 (%s): %s",
+                                    row_d.get('File_Name'), e)
+                    res_d = {c: None for c in OUTPUT_COLS}
+                    res_d['skip_reason'] = 'fit_error'
+                    res_d['n_P'] = str(row_d.get('Sequence', '')).count('P')
             row_d.update(res_d)
             out_rows.append(row_d)
             progress.update(task, advance=1)

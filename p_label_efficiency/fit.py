@@ -61,6 +61,9 @@ def fit_psm(psm_row, reader, n_envelope=6, tol_ppm=20.0):
     light_ms2_scan = _safe_int(psm_row.get('Scan_No'))
 
     # ── 轻标 MS2 → precursor ─────────────────────────────────
+    if light_ms2_scan is None:
+        res.skip_reason = 'light_ms2_not_found'
+        return res
     try:
         light_ms2 = reader.get_spectrum(light_ms2_scan)
     except KeyError:

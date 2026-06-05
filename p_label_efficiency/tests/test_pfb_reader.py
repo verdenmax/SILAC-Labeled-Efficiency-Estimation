@@ -53,3 +53,11 @@ def test_missing_scan_raises(tmp_path):
     r = PfbReader(_make(tmp_path))
     with pytest.raises(KeyError):
         r.get_spectrum(99)
+
+
+def test_wrong_intensity_dtype_raises(tmp_path):
+    # 文件按 double 写, 用 'f'(4字节) 打开 → 启动校验应抛 ValueError
+    import pytest as _pytest
+    p = _make(tmp_path)
+    with _pytest.raises(ValueError):
+        PfbReader(p, intensity_dtype='f')

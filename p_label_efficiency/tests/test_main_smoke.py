@@ -54,3 +54,40 @@ def test_end_to_end(tmp_path):
     assert res.loc[0, 'p_efficiency'] == 1.0
     assert res.loc[0, 'heavy_source'] == 'fullP'
     assert pd.isna(res.loc[0, 'skip_reason']) or res.loc[0, 'skip_reason'] == ''
+
+
+def test_bad_row_does_not_abort_batch(tmp_path):
+    # 一条坏行 (Exp.MH+ 非数) 不应中止整批, 记 skip_reason=fit_error
+    raw = 'RAWY'
+    pfb_dir = os.path.join(tmp_path, 'pfb')
+    os.makedirs(pfb_dir)
+    z, mh = 2, 1000.0
+    ln = mh - sc.PROTON
+    mono_l = ln / z + sc.PROTON
+    light_mz = [mono_l + i * sc.NEUTRON / z for i in range(6)]
+    inten = [100.0, 50.0, 20.0, 8.0, 3.0, 1.0]
+    build_pfb(os.path.join(pfb_dir, f'{raw}.pfb'), [
+        {'scan': 1, 'ms_level': 1, 'rt': 10.0, 'mz': light_mz,
+         'intensity': inten},
+        {'scan': 10, 'ms_level': 2, 'rt': 10.0, 'mz': [1.0], 'intensity': [1.0],
+         'charge': z, 'mh': mh, 'precursor_scan': 1, 'mono_mz': mono_l},
+    ])
+    csv_in = os.path.join(tmp_path, 'in.csv')
+    pd.DataFrame([
+        {'File_Name': f'{raw}.10.10.{z}.0.dta', 'Scan_No': 10,
+         'Exp.MH+': 'not_a_number', 'Charge': z, 'Sequence': 'AAPGK',
+         'Modification': '', 'fullP_heavy_spec_id': 20,
+         'zeroP_heavy_spec_id': ''},
+    ]).to_csv(csv_in, index=False)
+    out = os.path.join(tmp_path, 'out.csv')
+    cfg = configparser.ConfigParser(inline_comment_prefixes=(';',))
+    cfg.read_dict({
+        'input': {'silac_csv': csv_in},
+        'pfb': {'dir': pfb_dir, 'filename_pattern': '{raw}.pfb',
+                'intensity_dtype': 'd'},
+        'envelope': {'n_peaks': '6', 'tol_ppm': '20.0'},
+        'output': {'outfile': out},
+    })
+    m.run(cfg)  # 不抛异常
+    res = pd.read_csv(out)
+    assert res.loc[0, 'skip_reason'] == 'fit_error'
