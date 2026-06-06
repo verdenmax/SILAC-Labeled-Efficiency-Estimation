@@ -9,9 +9,12 @@ PfbReader (文件句柄不跨进程), 输出按原始行序重组.
 import argparse
 import configparser
 import logging
+import math
 import os
+from collections import Counter
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
+import numpy as np
 import pandas as pd
 from rich.logging import RichHandler
 from rich.progress import Progress
@@ -169,6 +172,88 @@ def run(config):
     pd.DataFrame(results).to_csv(outfile, index=False)
     logging.info("写出 %s", outfile)
     print(f"结果已保存到 {outfile}")
+
+    report = format_summary(summarize([r for r in results if r is not None]))
+    print("\n" + report)
+    summary_path = outfile + '.summary.txt'
+    with open(summary_path, 'w') as f:
+        f.write(report + '\n')
+    print(f"\n统计报告已保存到 {summary_path}")
+
+
+def _is_success(reason):
+    if reason is None:
+        return True
+    if isinstance(reason, float) and math.isnan(reason):
+        return True
+    return str(reason).strip() == ''
+
+
+def summarize(records):
+    """统计 plabel 结果. 返回 dict:
+        total / n_success / eff_stats(dict) / reason_counts(dict).
+    成功 = skip_reason 为空; eff_stats 基于成功行的 p_efficiency.
+    """
+    total = len(records)
+    reason_counts = Counter()
+    effs = []
+    for r in records:
+        if _is_success(r.get('skip_reason')):
+            reason_counts['(success)'] += 1
+            eff = r.get('p_efficiency')
+            if eff is not None and not (isinstance(eff, float)
+                                        and math.isnan(eff)):
+                effs.append(float(eff))
+        else:
+            reason_counts[str(r.get('skip_reason'))] += 1
+
+    arr = np.array(effs, dtype=float)
+    eff_stats = {}
+    if arr.size:
+        eff_stats = {
+            'n': int(arr.size),
+            'mean': float(np.mean(arr)),
+            'median': float(np.median(arr)),
+            'std': float(np.std(arr)),
+            'min': float(arr.min()),
+            'p25': float(np.percentile(arr, 25)),
+            'p75': float(np.percentile(arr, 75)),
+            'max': float(arr.max()),
+        }
+    return {
+        'total': total,
+        'n_success': reason_counts.get('(success)', 0),
+        'eff_stats': eff_stats,
+        'reason_counts': dict(reason_counts),
+    }
+
+
+def format_summary(s):
+    total = s['total']
+
+    def pct(x):
+        return f"{(x / total * 100):.1f}%" if total else "0.0%"
+
+    lines = []
+    lines.append("==================== plabel 运行统计 ====================")
+    lines.append(f"总行数: {total}")
+    lines.append(f"成功有效: {s['n_success']} ({pct(s['n_success'])})")
+
+    st = s['eff_stats']
+    lines.append("\n标记效率 p_efficiency (成功行):")
+    if st:
+        lines.append(f"  count={st['n']}  mean={st['mean']:.4f}  "
+                     f"median={st['median']:.4f}  std={st['std']:.4f}")
+        lines.append(f"  min={st['min']:.4f}  P25={st['p25']:.4f}  "
+                     f"P75={st['p75']:.4f}  max={st['max']:.4f}")
+    else:
+        lines.append("  (无成功行)")
+
+    lines.append("\n跳过原因分布 (按计数降序):")
+    for reason, cnt in sorted(s['reason_counts'].items(),
+                              key=lambda kv: kv[1], reverse=True):
+        lines.append(f"  {reason:22} {cnt:>10}  ({pct(cnt)})")
+    return '\n'.join(lines)
 
 
 def main():

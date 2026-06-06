@@ -119,6 +119,10 @@ make test-plabel   # 跑单元测试 (43 passed)
 进程数默认 `min(CPU核数, raw数)`, 可用 `[run] processes` 覆盖 (设 1 走单进程便于调试).
 提示: 让输入 csv 大致按 `File_Name` 排列, 同一 raw 的行落在同一进程, 减少重复建索引.
 
+**运行结束统计报告**: plabel 跑完会在终端打印并写出 `<outfile>.summary.txt`, 含:
+成功有效条数; 成功行 `p_efficiency` 的 count/mean/median/std/min/P25/P75/max;
+以及各 `skip_reason` 的计数与占比 (按计数降序). 用来一眼体检结果质量.
+
 配置见 `p_label_efficiency/config.ini`:
 - `[input] silac_csv` — 上游产物路径
 - `[pfb] dir` / `filename_pattern` — PFB 目录与命名 (默认 `{raw}.pfb`)
