@@ -201,3 +201,72 @@ def test_self_scan_conflict_skips():
     specs = _good_light({})
     res = fit_psm(_row('AAPGK', 2, 1000.0, 10, 10, None), StubReader(specs))
     assert res.skip_reason == 'self_scan_conflict'
+
+
+def _two_source_specs(z=2, mh=1000.0, full_quality='perfect',
+                      zero_quality='perfect'):
+    """构造 light + fullP(scan20→MS1 2) + zeroP(scan30→MS1 3).
+
+    'perfect' → 该重标 MS1 在 k=1 放完整 envelope (cos≈1);
+    'poor'    → 只放 M+0 一根 (cos 较低).
+    """
+    ln = mh - sc.PROTON
+    mono_l = ln / z + sc.PROTON
+    light_mz = [mono_l + i * sc.NEUTRON / z for i in range(6)]
+    light_in = [100.0, 50.0, 20.0, 8.0, 3.0, 1.0]
+    dm1 = sc.delta_m_total(1, 0, 1)  # AAPGK: n_K=1, n_P=1
+    mono_h = (ln + dm1) / z + sc.PROTON
+
+    def env(quality):
+        mz = [mono_h + i * sc.NEUTRON / z for i in range(6)]
+        iin = light_in if quality == 'perfect' else [100.0, 0, 0, 0, 0, 0]
+        return mz, iin
+
+    fmz, fin = env(full_quality)
+    zmz, zin = env(zero_quality)
+    specs = {10: _ms2(10, 1, z), 1: _ms1(1, light_mz, light_in),
+             20: _ms2(20, 2, z), 2: _ms1(2, fmz, fin),
+             30: _ms2(30, 3, z), 3: _ms1(3, zmz, zin)}
+    return specs, z, mh
+
+
+def _row_q(z, mh, fullp, zerop, full_cos, zero_cos, seq='AAPGK'):
+    r = _row(seq, z, mh, 10, fullp, zerop)
+    r['fullP_ms2_cos'] = full_cos
+    r['zeroP_ms2_cos'] = zero_cos
+    return r
+
+
+def test_no_gate_picks_higher_envelope_even_if_low_ms2cos():
+    # 默认 min_ms2_cos=0 → 不过滤; zeroP 包络完美会胜出 (尽管其 ms2_cos 很差)
+    specs, z, mh = _two_source_specs(full_quality='poor',
+                                     zero_quality='perfect')
+    row = _row_q(z, mh, 20, 30, full_cos=0.9, zero_cos=0.2)
+    res = fit_psm(row, StubReader(specs))
+    assert res.heavy_source == 'zeroP'
+
+
+def test_quality_gate_drops_low_ms2cos_source():
+    # min_ms2_cos=0.5: zeroP 上游 ms2_cos=0.2 被挡, 改选 fullP
+    specs, z, mh = _two_source_specs(full_quality='poor',
+                                     zero_quality='perfect')
+    row = _row_q(z, mh, 20, 30, full_cos=0.9, zero_cos=0.2)
+    res = fit_psm(row, StubReader(specs), min_ms2_cos=0.5)
+    assert res.heavy_source == 'fullP'
+
+
+def test_quality_gate_both_low_skips():
+    specs, z, mh = _two_source_specs(full_quality='perfect',
+                                     zero_quality='perfect')
+    row = _row_q(z, mh, 20, 30, full_cos=0.1, zero_cos=0.2)
+    res = fit_psm(row, StubReader(specs), min_ms2_cos=0.5)
+    assert res.skip_reason == 'heavy_low_ms2_cos'
+
+
+def test_quality_gate_missing_ms2cos_dropped_when_threshold_positive():
+    # ms2_cos 缺失且阈值>0 → 视为不达标被挡
+    specs, z, mh = _two_source_specs(full_quality='perfect',
+                                     zero_quality='perfect')
+    row = _row('AAPGK', z, mh, 10, 20, 30)  # 不含 *_ms2_cos 列
+    res = fit_psm(row, StubReader(specs), min_ms2_cos=0.5)
+    assert res.skip_reason == 'heavy_low_ms2_cos'

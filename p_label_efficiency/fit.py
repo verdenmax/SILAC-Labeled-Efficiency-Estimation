@@ -41,8 +41,25 @@ def _safe_int(v):
         return None
 
 
-def fit_psm(psm_row, reader, n_envelope=6, tol_ppm=20.0):
-    """对单条 PSM 拟合 P 重标个数. 返回 FitResult."""
+def _safe_float(v):
+    try:
+        if v is None:
+            return None
+        s = str(v).strip()
+        if s == '' or s.lower() == 'nan':
+            return None
+        return float(s)
+    except (TypeError, ValueError):
+        return None
+
+
+def fit_psm(psm_row, reader, n_envelope=6, tol_ppm=20.0, min_ms2_cos=0.0):
+    """对单条 PSM 拟合 P 重标个数. 返回 FitResult.
+
+    min_ms2_cos > 0 时启用上游质量门: 某套 (fullP/zeroP) 仅当其上游
+    `{name}_ms2_cos` 为有效数且 ≥ min_ms2_cos 才参与下游选择; 否则剔除.
+    两套都被剔除 → skip_reason='heavy_low_ms2_cos'. (=0 时不过滤)
+    """
     res = FitResult()
     seq = str(psm_row['Sequence'])
     n_P = seq.count('P')
@@ -106,6 +123,12 @@ def fit_psm(psm_row, reader, n_envelope=6, tol_ppm=20.0):
     for name, hid in sources:
         if hid is None:
             continue
+        # 上游 ms2 质量门: ms2_cos 低于阈值 (或缺失) 的源不参与选择
+        if min_ms2_cos > 0:
+            up_cos = _safe_float(psm_row.get(f'{name}_ms2_cos'))
+            if up_cos is None or up_cos < min_ms2_cos:
+                heavy_skip = heavy_skip or 'heavy_low_ms2_cos'
+                continue
         if hid == light_ms2_scan:
             heavy_skip = heavy_skip or 'self_scan_conflict'
             continue

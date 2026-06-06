@@ -59,7 +59,7 @@ def _empty_result(skip_reason, n_P):
 
 
 def _process_raw(raw, pfb_path, indexed_rows, n_peaks, tol_ppm,
-                 intensity_dtype):
+                 intensity_dtype, min_ms2_cos=0.0):
     """worker (进程级): 处理一个 raw 的全部行.
 
     Args:
@@ -88,7 +88,7 @@ def _process_raw(raw, pfb_path, indexed_rows, n_peaks, tol_ppm,
             else:
                 try:
                     res = fit_psm(row_d, reader, n_envelope=n_peaks,
-                                  tol_ppm=tol_ppm)
+                                  tol_ppm=tol_ppm, min_ms2_cos=min_ms2_cos)
                     res_d = _result_from_fit(res)
                 except Exception:
                     res_d = _empty_result('fit_error', n_P)
@@ -108,6 +108,7 @@ def run(config):
     n_peaks = config.getint('envelope', 'n_peaks', fallback=6)
     outfile = config['output']['outfile']
     processes_cfg = config.getint('run', 'processes', fallback=0)  # 0=自动
+    min_ms2_cos = config.getfloat('filter', 'min_ms2_cos', fallback=0.0)
 
     df = pd.read_csv(silac_csv)
     n = len(df)
@@ -149,14 +150,15 @@ def run(config):
         if workers == 1:
             for raw, pfb_path, indexed_rows in tasks:
                 gr = _process_raw(raw, pfb_path, indexed_rows, n_peaks,
-                                  tol_ppm, intensity_dtype)
+                                  tol_ppm, intensity_dtype, min_ms2_cos)
                 _merge(gr)
                 progress.update(ptask, advance=len(gr))
         else:
             with ProcessPoolExecutor(max_workers=workers) as executor:
                 futures = [
                     executor.submit(_process_raw, raw, pfb_path, indexed_rows,
-                                    n_peaks, tol_ppm, intensity_dtype)
+                                    n_peaks, tol_ppm, intensity_dtype,
+                                    min_ms2_cos)
                     for raw, pfb_path, indexed_rows in tasks
                 ]
                 for fut in as_completed(futures):

@@ -98,6 +98,7 @@ python3 main.py --configpath ./config.ini
 `light_ms2_not_found` · `light_precursor_zero` · `light_ms1_not_found` ·
 `light_envelope_empty` · `light_mono_missing` · `heavy_ms2_not_found` ·
 `heavy_precursor_zero` · `heavy_ms1_not_found` · `self_scan_conflict` ·
+`heavy_low_ms2_cos` (两套上游 ms2_cos 均低于阈值) ·
 `n_P_zero` · `pfb_not_found` (整张 PFB 缺) · `pfb_open_error` (PFB 损坏/字宽错配) ·
 `fit_error` (单行异常, 不中止整批)
 
@@ -110,7 +111,7 @@ python3 main.py --configpath ./config.ini
 
 ```bash
 make plabel        # 即 python3 -m p_label_efficiency.main --configpath p_label_efficiency/config.ini
-make test-plabel   # 跑单元测试 (38 passed)
+make test-plabel   # 跑单元测试 (43 passed)
 ```
 
 **并行**: 按 raw (PFB 文件) 分组多进程, 每个进程处理一个 `.pfb` 的全部行
@@ -124,6 +125,8 @@ make test-plabel   # 跑单元测试 (38 passed)
 - `[pfb] intensity_dtype` — `d`(double, 默认) / `f`(float); 见下方注意事项
 - `[envelope] tol_ppm` — 取峰容差 (默认 20, 可下调减少干扰)
 - `[run] processes` — 进程数, `0`=自动 `min(CPU核数, raw数)`
+- `[filter] min_ms2_cos` — 上游质量门: fullP/zeroP 的上游 `ms2_cos` 低于此值的源不参与
+  下游选择; 两套都不达标则 `skip_reason=heavy_low_ms2_cos`; `0`=不过滤 (默认)
 
 ---
 
