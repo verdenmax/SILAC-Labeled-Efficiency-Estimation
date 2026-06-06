@@ -128,6 +128,18 @@ make test-plabel   # 跑单元测试 (43 passed)
 - `[filter] min_ms2_cos` — 上游质量门: fullP/zeroP 的上游 `ms2_cos` 低于此值的源不参与
   下游选择; 两套都不达标则 `skip_reason=heavy_low_ms2_cos`; `0`=不过滤 (默认)
 
+### 3.6 选 min_ms2_cos 阈值 (数据驱动)
+
+阈值不要拍脑袋. 先用 `min_ms2_cos=0` 跑 (或直接分析上游 csv), 再看分布定阈值:
+
+```bash
+make ms2cos-stats   # 即 python3 -m p_label_efficiency.ms2cos_stats --configpath ...
+```
+
+输出每行 `max(fullP_ms2_cos, zeroP_ms2_cos)` 的分位数、文本直方图、各候选阈值下的
+PSM 存活率, 并按直方图谷底给出**起步阈值建议**. 真实/假配对通常呈双峰, 阈值取谷底;
+分布若非双峰, 直接按存活率与目标纯度权衡. 经验区间多在 0.5~0.7.
+
 ---
 
 ## 四、上线前必做的人工校验
