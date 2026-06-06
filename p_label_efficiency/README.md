@@ -13,6 +13,9 @@
 
        python3 -m p_label_efficiency.main --configpath p_label_efficiency/config.ini
 
+按 raw 分组多进程并行; 进程数默认 `min(CPU核数, raw数)`, 可用 `config.ini`
+的 `[run] processes` 覆盖 (设 1 走单进程便于调试).
+
 ## 测试
 
     python3 -m pytest p_label_efficiency/tests/ -v

@@ -110,14 +110,20 @@ python3 main.py --configpath ./config.ini
 
 ```bash
 make plabel        # 即 python3 -m p_label_efficiency.main --configpath p_label_efficiency/config.ini
-make test-plabel   # 跑单元测试 (35 passed)
+make test-plabel   # 跑单元测试 (38 passed)
 ```
+
+**并行**: 按 raw (PFB 文件) 分组多进程, 每个进程处理一个 `.pfb` 的全部行
+(各自开一次 PfbReader, 文件句柄不跨进程). 输出按原始行序重组, 与单进程结果一致.
+进程数默认 `min(CPU核数, raw数)`, 可用 `[run] processes` 覆盖 (设 1 走单进程便于调试).
+提示: 让输入 csv 大致按 `File_Name` 排列, 同一 raw 的行落在同一进程, 减少重复建索引.
 
 配置见 `p_label_efficiency/config.ini`:
 - `[input] silac_csv` — 上游产物路径
 - `[pfb] dir` / `filename_pattern` — PFB 目录与命名 (默认 `{raw}.pfb`)
 - `[pfb] intensity_dtype` — `d`(double, 默认) / `f`(float); 见下方注意事项
 - `[envelope] tol_ppm` — 取峰容差 (默认 20, 可下调减少干扰)
+- `[run] processes` — 进程数, `0`=自动 `min(CPU核数, raw数)`
 
 ---
 
