@@ -14,8 +14,9 @@ test-plabel:
 
 clean:
 	rm -f checkpoint.pkl
-	rm -f c13_mix.csv
+	rm -f SILAC_mix.csv
+	rm -f p_label_efficiency.csv
+	rm -f p_label_efficiency.csv.summary.txt
 	rm -f *.cache
 	rm -f *fake.mgf
-
 
